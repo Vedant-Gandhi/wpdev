@@ -1,0 +1,48 @@
+.TH WPDEV 1 "2026" "wpdev 1.0" "User Commands"
+.SH NAME
+wpdev \- ddev-based WordPress development environment manager
+.SH SYNOPSIS
+.B wpdev
+.I command
+[\fIsubcommand\fR] [\fIflags\fR]
+.SH DESCRIPTION
+wpdev wraps
+.BR ddev (1)
+with a VIP-CLI-style interface for creating and managing general-purpose
+WordPress sites.
+.SH COMMANDS
+.TP
+.B site create \fIslug\fR [--php V] [--wp V] [--db TYPE:V] [--webserver TYPE] [-y]
+Create a new site. Omitted flags are prompted for interactively.
+.TP
+.B site list
+List all wpdev-managed sites.
+.TP
+.B site start|stop \fIslug\fR
+Start or stop a site.
+.TP
+.B site delete \fIslug\fR [--force]
+Permanently delete a site. Prompts for confirmation unless --force.
+.TP
+.B site ssh \fIslug\fR
+Open a shell inside the site's container.
+.TP
+.B site exec \fIslug\fR -- \fIcommand\fR
+Run a command inside the container.
+.TP
+.B site wp \fIslug\fR -- \fIargs\fR
+Run wp-cli inside the container.
+.TP
+.B service add|remove \fIslug\fR [--service redis|elasticsearch]
+Manage optional services.
+.TP
+.B versions
+Show cached available PHP/WordPress/DB versions.
+.SH FILES
+.I ~/wpdev-sites/
+Site project directories.
+.br
+.I ~/.wpdev/cache/
+Cached version lists.
+.SH SEE ALSO
+.BR ddev (1)

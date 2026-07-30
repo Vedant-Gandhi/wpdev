@@ -1,0 +1,120 @@
+package service
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"wpdev/internal/ddev"
+	"wpdev/internal/prompt"
+	"wpdev/internal/validate"
+)
+
+var validServices = []string{"redis", "elasticsearch"}
+
+func addonName(service string) string {
+	switch service {
+	case "redis":
+		return "ddev/ddev-redis"
+	case "elasticsearch":
+		return "ddev/ddev-elasticsearch"
+	default:
+		return ""
+	}
+}
+
+func sitesRoot() string {
+	if v := os.Getenv("WPDEV_SITES_ROOT"); v != "" {
+		return v
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "wpdev-sites")
+}
+
+func requireProject(slug string) (string, error) {
+	dir := filepath.Join(sitesRoot(), slug)
+	if _, err := os.Stat(filepath.Join(dir, ".ddev")); err != nil {
+		return "", fmt.Errorf("no ddev project found for slug %q at %s", slug, dir)
+	}
+	return dir, nil
+}
+
+// Run dispatches `wpdev service <subcommand>`.
+func Run(args []string) error {
+	if len(args) == 0 {
+		fmt.Println("usage: wpdev service <add|remove> <slug> [--service redis|elasticsearch]")
+		return nil
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "add":
+		return toggle(rest, true)
+	case "remove":
+		return toggle(rest, false)
+	default:
+		return fmt.Errorf("unknown service subcommand %q", sub)
+	}
+}
+
+func toggle(args []string, adding bool) error {
+	var slug, service string
+	i := 0
+	for i < len(args) {
+		switch args[i] {
+		case "--service":
+			i++
+			service = args[i]
+		default:
+			slug = args[i]
+		}
+		i++
+	}
+	if slug == "" {
+		action := "add"
+		if !adding {
+			action = "remove"
+		}
+		return fmt.Errorf("usage: wpdev service %s <slug> [--service redis|elasticsearch]", action)
+	}
+	if err := validate.Slug(slug); err != nil {
+		return err
+	}
+
+	if service == "" {
+		label := "Service"
+		if !adding {
+			label = "Service to remove"
+		}
+		var err error
+		service, err = prompt.SelectOne(label, validServices)
+		if err != nil {
+			return err
+		}
+	}
+	if err := validate.InList(service, validServices); err != nil {
+		return err
+	}
+
+	dir, err := requireProject(slug)
+	if err != nil {
+		return err
+	}
+	addon := addonName(service)
+
+	verb := "get"
+	if !adding {
+		verb = "remove"
+	}
+	if err := ddev.Run(dir, "add-on", verb, addon); err != nil {
+		return err
+	}
+	if err := ddev.Run(dir, "restart"); err != nil {
+		return err
+	}
+
+	if adding {
+		fmt.Printf("✓ %s added to %q\n", service, slug)
+	} else {
+		fmt.Printf("✓ %s removed from %q\n", service, slug)
+	}
+	return nil
+}
