@@ -1,17 +1,34 @@
 package site
 
 import (
+	crand "crypto/rand"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"wpdev/internal/ddev"
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
 	"wpdev/internal/versions"
 )
+
+// meta is what we persist per-site so `site list` can show credentials
+// and service URLs again later without re-deriving anything.
+type meta struct {
+	Slug          string    `json:"slug"`
+	Title         string    `json:"title"`
+	AdminUser     string    `json:"admin_user"`
+	AdminPassword string    `json:"admin_password"`
+	AdminEmail    string    `json:"admin_email"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+const metaFileName = ".wpdev-meta.json"
 
 func sitesRoot() string {
 	if v := os.Getenv("WPDEV_SITES_ROOT"); v != "" {
@@ -33,6 +50,26 @@ func requireProject(slug string) (string, error) {
 		return "", fmt.Errorf("no ddev project found for slug %q at %s", slug, dir)
 	}
 	return dir, nil
+}
+
+func saveMeta(dir string, m meta) error {
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, metaFileName), data, 0o600)
+}
+
+func loadMeta(dir string) (*meta, error) {
+	data, err := os.ReadFile(filepath.Join(dir, metaFileName))
+	if err != nil {
+		return nil, err
+	}
+	var m meta
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, err
+	}
+	return &m, nil
 }
 
 // Run dispatches `wpdev site <subcommand>`.
@@ -65,7 +102,7 @@ func Run(args []string) error {
 }
 
 func create(args []string) error {
-	var slug, php, wp, db, webserver string
+	var slug, php, wp, db, webserver, editor, title, adminUser, adminEmail, adminPass string
 	var yes bool
 
 	i := 0
@@ -79,6 +116,16 @@ func create(args []string) error {
 			i++; db = args[i]
 		case "--webserver":
 			i++; webserver = args[i]
+		case "--editor":
+			i++; editor = args[i]
+		case "--title":
+			i++; title = args[i]
+		case "--admin-user":
+			i++; adminUser = args[i]
+		case "--admin-email":
+			i++; adminEmail = args[i]
+		case "--admin-password":
+			i++; adminPass = args[i]
 		case "-y", "--yes":
 			yes = true
 		default:
@@ -131,6 +178,26 @@ func create(args []string) error {
 		return err
 	}
 
+	if title == "" {
+		if yes {
+			title = slug
+		} else {
+			title, err = prompt.AskText("Site title", slug)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if adminUser == "" {
+		adminUser = "admin"
+	}
+	if adminEmail == "" {
+		adminEmail = "admin@" + slug + ".ddev.site"
+	}
+	if adminPass == "" {
+		adminPass = generatePassword(16)
+	}
+
 	fmt.Printf("Creating %q (php=%s wp=%s db=%s webserver=%s)...\n", slug, php, wp, db, webserver)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -142,6 +209,7 @@ func create(args []string) error {
 		"--php-version="+php,
 		"--webserver-type="+webserver,
 		"--database="+db,
+		"--xdebug-enabled=true",
 	); err != nil {
 		return err
 	}
@@ -151,8 +219,47 @@ func create(args []string) error {
 	if err := ddev.Run(dir, "wp", "core", "download", "--version="+wp, "--force"); err != nil {
 		return err
 	}
+	if err := ddev.Run(dir, "wp", "config", "create",
+		"--dbname=db", "--dbuser=db", "--dbpass=db", "--dbhost=db", "--force",
+	); err != nil {
+		return err
+	}
+	if err := ddev.Run(dir, "wp", "core", "install",
+		"--url=https://"+slug+".ddev.site",
+		"--title="+title,
+		"--admin_user="+adminUser,
+		"--admin_password="+adminPass,
+		"--admin_email="+adminEmail,
+	); err != nil {
+		return err
+	}
 
-	fmt.Printf("✓ Site %q created at %s\n", slug, dir)
+	// phpMyAdmin isn't bundled by default anymore — add it as a ddev add-on.
+	fmt.Println("Adding phpMyAdmin...")
+	if err := ddev.Run(dir, "add-on", "get", "ddev/ddev-phpmyadmin"); err != nil {
+		fmt.Printf("⚠ could not add phpMyAdmin: %v\n", err)
+	} else if err := ddev.Run(dir, "restart"); err != nil {
+		fmt.Printf("⚠ restart after adding phpMyAdmin failed: %v\n", err)
+	}
+
+	m := meta{
+		Slug:          slug,
+		Title:         title,
+		AdminUser:     adminUser,
+		AdminPassword: adminPass,
+		AdminEmail:    adminEmail,
+		CreatedAt:     time.Now(),
+	}
+	if err := saveMeta(dir, m); err != nil {
+		fmt.Printf("⚠ could not save site metadata: %v\n", err)
+	}
+
+	printSiteInfo(dir, m)
+
+	if err := openEditor(dir, editor, yes); err != nil {
+		fmt.Printf("⚠ could not open editor: %v\n", err)
+	}
+
 	return nil
 }
 
@@ -169,6 +276,79 @@ func resolve(current, label string, opts []string, yes bool, defaultVal string) 
 	return prompt.SelectOne(label, opts)
 }
 
+// printSiteInfo prints the site URL, mailpit/phpMyAdmin URLs, and admin
+// credentials right after creation, and is reused by `site list` per-site.
+func printSiteInfo(dir string, m meta) {
+	fmt.Printf("\n✓ Site %q ready\n", m.Slug)
+	fmt.Printf("  Site:        https://%s.ddev.site\n", m.Slug)
+	fmt.Printf("  Admin:       https://%s.ddev.site/wp-admin  (%s / %s)\n", m.Slug, m.AdminUser, m.AdminPassword)
+	fmt.Printf("  Email:       %s\n", m.AdminEmail)
+
+	if out, err := ddev.Output(dir, "describe", "-j"); err == nil {
+		var parsed struct {
+			Raw struct {
+				MailpitURL     string `json:"mailpit_url"`
+				MailpitHTTPS   string `json:"mailpit_https_url"`
+				PHPMyAdminURL  string `json:"dbinfo,omitempty"`
+			} `json:"raw"`
+		}
+		if json.Unmarshal([]byte(out), &parsed) == nil {
+			if parsed.Raw.MailpitHTTPS != "" {
+				fmt.Printf("  Mailpit:     %s\n", parsed.Raw.MailpitHTTPS)
+			} else if parsed.Raw.MailpitURL != "" {
+				fmt.Printf("  Mailpit:     %s\n", parsed.Raw.MailpitURL)
+			}
+		}
+	}
+	// phpMyAdmin URL follows a predictable ddev convention once the add-on is installed.
+	fmt.Printf("  phpMyAdmin:  https://%s.ddev.site:8037\n", m.Slug)
+	fmt.Printf("  XDebug:      enabled (toggle with: wpdev site exec %s -- xdebug on|off)\n", m.Slug)
+}
+
+func generatePassword(n int) string {
+	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = charset[cryptoRandInt(len(charset))]
+	}
+	return string(b)
+}
+
+func cryptoRandInt(max int) int {
+	n, err := crand.Int(crand.Reader, big.NewInt(int64(max)))
+	if err != nil {
+		return 0
+	}
+	return int(n.Int64())
+}
+
+var validEditors = []string{"code", "cursor", "webstorm", "phpstorm", "subl", "vim", "none"}
+
+func openEditor(dir, editor string, yes bool) error {
+	if editor == "" {
+		if yes {
+			return nil
+		}
+		var err error
+		editor, err = prompt.SelectOne("Open in editor?", validEditors)
+		if err != nil {
+			return err
+		}
+	}
+	if editor == "none" {
+		return nil
+	}
+	if err := validate.InList(editor, validEditors); err != nil {
+		return err
+	}
+	bin, err := exec.LookPath(editor)
+	if err != nil {
+		return fmt.Errorf("%q not found on PATH — is it installed?", editor)
+	}
+	cmd := exec.Command(bin, dir)
+	return cmd.Start()
+}
+
 func list() error {
 	root := sitesRoot()
 	entries, err := os.ReadDir(root)
@@ -178,7 +358,6 @@ func list() error {
 	}
 
 	found := false
-	fmt.Printf("%-20s %-10s %-30s %-8s\n", "SLUG", "STATUS", "URL", "PHP")
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -190,20 +369,25 @@ func list() error {
 		}
 		found = true
 
-		status, url, php := "unknown", "-", "-"
+		status := "unknown"
 		if out, err := ddev.Output(dir, "describe", "-j"); err == nil {
 			var parsed struct {
 				Raw struct {
-					Status     string `json:"status"`
-					PrimaryURL string `json:"primary_url"`
-					PHPVersion string `json:"php_version"`
+					Status string `json:"status"`
 				} `json:"raw"`
 			}
 			if json.Unmarshal([]byte(out), &parsed) == nil {
-				status, url, php = parsed.Raw.Status, parsed.Raw.PrimaryURL, parsed.Raw.PHPVersion
+				status = parsed.Raw.Status
 			}
 		}
-		fmt.Printf("%-20s %-10s %-30s %-8s\n", slug, status, url, php)
+
+		fmt.Printf("── %s (%s) ──\n", slug, status)
+		if m, err := loadMeta(dir); err == nil {
+			printSiteInfo(dir, *m)
+		} else {
+			fmt.Println("  (no saved credentials — site may have been created outside wpdev)")
+		}
+		fmt.Println()
 	}
 	if !found {
 		fmt.Println("No sites found. Create one with: wpdev site create <slug>")

@@ -1,40 +1,43 @@
 package prompt
 
 import (
-	"bufio"
-	"fmt"
-	"os"
-	"strconv"
-	"strings"
+	"github.com/AlecAivazis/survey/v2"
 )
 
-// SelectOne shows a numbered menu and returns the chosen option.
+// SelectOne shows an arrow-key-navigable menu and returns the chosen option.
 func SelectOne(label string, options []string) (string, error) {
-	if len(options) == 0 {
-		return "", fmt.Errorf("no options available for: %s", label)
+	var choice string
+	prompt := &survey.Select{
+		Message: label + ":",
+		Options: options,
 	}
-	reader := bufio.NewReader(os.Stdin)
-	for {
-		fmt.Printf("%s:\n", label)
-		for i, opt := range options {
-			fmt.Printf("  %d) %s\n", i+1, opt)
-		}
-		fmt.Print("Choose a number: ")
-		line, _ := reader.ReadString('\n')
-		line = strings.TrimSpace(line)
-		n, err := strconv.Atoi(line)
-		if err == nil && n >= 1 && n <= len(options) {
-			return options[n-1], nil
-		}
-		fmt.Println("invalid selection, try again")
+	if err := survey.AskOne(prompt, &choice); err != nil {
+		return "", err
 	}
+	return choice, nil
+}
+
+// AskText prompts for free text input, returning defaultVal if the user
+// just presses enter.
+func AskText(label, defaultVal string) (string, error) {
+	var answer string
+	prompt := &survey.Input{
+		Message: label + ":",
+		Default: defaultVal,
+	}
+	if err := survey.AskOne(prompt, &answer); err != nil {
+		return "", err
+	}
+	return answer, nil
 }
 
 // Confirm asks a yes/no question, defaulting to No.
 func Confirm(question string) bool {
-	reader := bufio.NewReader(os.Stdin)
-	fmt.Printf("%s [y/N] ", question)
-	line, _ := reader.ReadString('\n')
-	line = strings.ToLower(strings.TrimSpace(line))
-	return line == "y" || line == "yes"
+	var ok bool
+	prompt := &survey.Confirm{
+		Message: question,
+		Default: false,
+	}
+	survey.AskOne(prompt, &ok)
+	return ok
 }
