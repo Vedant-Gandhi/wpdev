@@ -9,3 +9,4 @@ VIP-CLI-flavored wrapper around ddev for general WordPress development.
 ## Usage
 
     ./wpdev help
+# wpdev
