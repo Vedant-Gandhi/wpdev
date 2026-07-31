@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"wpdev/internal/completion"
 	"wpdev/internal/output"
 	"wpdev/internal/preflight"
 	"wpdev/internal/service"
@@ -24,6 +25,7 @@ var commands = []command{
 	{"site", "Manage WordPress sites (create, list, start, stop, delete, ssh, exec, wp, login, db)", site.Run},
 	{"service", "Manage add-on services (redis, elasticsearch)", service.Run},
 	{"versions", "Show available PHP/WordPress/DB versions (list, clear-cache)", versions.Run},
+	{"completion", "Generate a shell completion script (bash, zsh)", completion.Run},
 }
 
 func usage() {

@@ -1,3 +1,4 @@
+// Package completion generates shell completion scripts for wpdev.
 package completion
 
 import (
@@ -7,15 +8,15 @@ import (
 )
 
 //go:embed templates/wpdev.bash templates/wpdev.zsh
-var completionFS embed.FS
+var templatesFS embed.FS
 
-// completionCmd handles `wpdev completion <bash|zsh>`, printing the
-// requested shell's completion script to stdout so it can be sourced or
-// installed, e.g.:
+// Run handles `wpdev completion <bash|zsh>`, printing the requested
+// shell's completion script to stdout so it can be sourced or installed,
+// e.g.:
 //
 //	source <(wpdev completion bash)
 //	source <(wpdev completion zsh)
-func CompletionCmd(args []string) error {
+func Run(args []string) error {
 	if len(args) == 0 {
 		fmt.Println("usage: wpdev completion <bash|zsh>")
 		return nil
@@ -24,14 +25,14 @@ func CompletionCmd(args []string) error {
 	var path string
 	switch args[0] {
 	case "bash":
-		path = "completion/wpdev.bash"
+		path = "templates/wpdev.bash"
 	case "zsh":
-		path = "completion/wpdev.zsh"
+		path = "templates/wpdev.zsh"
 	default:
 		return fmt.Errorf("unknown shell %q — supported: bash, zsh", args[0])
 	}
 
-	data, err := completionFS.ReadFile(path)
+	data, err := templatesFS.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("could not read embedded completion script: %w", err)
 	}
