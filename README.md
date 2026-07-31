@@ -19,6 +19,7 @@ A small CLI that wraps `ddev` so general WordPress dev feels like using VIP CLI,
 ```
 git clone <this-repo>
 cd wpdev
+go mod download
 chmod +x install.sh
 ./install.sh
 ```
