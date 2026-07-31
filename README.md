@@ -2,10 +2,13 @@
 
 A small CLI that wraps `ddev` so general WordPress dev feels like using VIP CLI, minus the "only works if you're on VIP" part.
 
-## The itch this scratches
+## Why the need
 
 - LocalWP has a nice UI but it's UI-only — nothing to script, nothing you can put in version control.
 - VIP CLI is the opposite: great scriptable interface, but it only makes sense on VIP projects. This tool tries to grab the good half of both — VIP CLI's ergonomics, running on plain DDEV underneath, so it works for any WordPress project.
+
+## Why not just use ddev or Lando
+Personally I find it a big hassle and juggle to setup ddev and lando. Moreover it does not have that feel of the VIP CLI. I wanted something that I can just get out of the box and have a very good CLI interface to manage my WordPress sites easily.
 
 ## What you need first
 
