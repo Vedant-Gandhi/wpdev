@@ -2,6 +2,7 @@ package site
 
 import (
 	crand "crypto/rand"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,9 @@ import (
 	"wpdev/internal/versions"
 )
 
+//go:embed templates/media-proxy.php
+var templatesFS embed.FS
+
 // meta is what we persist per-site so `site list` can show credentials
 // and service URLs again later without re-deriving anything.
 type meta struct {
@@ -31,6 +35,7 @@ type meta struct {
 	Redis         bool      `json:"redis"`
 	PHPMyAdmin    bool      `json:"phpmyadmin"`
 	XDebug        bool      `json:"xdebug"`
+	MediaProxy    string    `json:"media_proxy,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 }
 
@@ -81,7 +86,7 @@ func loadMeta(dir string) (*meta, error) {
 // Run dispatches `wpdev site <subcommand>`.
 func Run(args []string) error {
 	if len(args) == 0 {
-		fmt.Println("usage: wpdev site <create|list|start|stop|delete|ssh|exec|wp|login|db> ...")
+		fmt.Println("usage: wpdev site <create|list|start|stop|delete|ssh|exec|wp|login|db|media-proxy> ...")
 		return nil
 	}
 	sub, rest := args[0], args[1:]
@@ -106,13 +111,15 @@ func Run(args []string) error {
 		return login(rest)
 	case "db":
 		return dbCmd(rest)
+	case "media-proxy":
+		return mediaProxyCmd(rest)
 	default:
 		return fmt.Errorf("unknown site subcommand %q", sub)
 	}
 }
 
 func create(args []string) error {
-	var slug, php, wp, db, webserver, title, adminUser, adminEmail, adminPass string
+	var slug, php, wp, db, webserver, title, adminUser, adminEmail, adminPass, mediaProxy string
 	var yes bool
 	var elasticsearch, redis, phpmyadmin, xdebug *bool
 
@@ -136,6 +143,8 @@ func create(args []string) error {
 			adminEmail, i, err = nextArg(args, i)
 		case "--admin-password":
 			adminPass, i, err = nextArg(args, i)
+		case "--media-proxy":
+			mediaProxy, i, err = nextArg(args, i)
 		case "-y", "--yes":
 			yes = true
 		case "--elasticsearch":
@@ -235,6 +244,20 @@ func create(args []string) error {
 	usePHPMyAdmin := resolveBool(phpmyadmin, "Do you want phpMyAdmin?", yes, true)
 	useXDebug := resolveBool(xdebug, "Do you want XDebug?", yes, true)
 
+	if mediaProxy == "" && !yes {
+		var err error
+		mediaProxy, err = prompt.AskText("Media proxy URL (production domain to fall back to for missing uploads, blank to skip)", "")
+		if err != nil {
+			return err
+		}
+	}
+	mediaProxy = strings.TrimSpace(mediaProxy)
+	if mediaProxy != "" {
+		if err := validateMediaProxyURL(mediaProxy); err != nil {
+			return err
+		}
+	}
+
 	if adminUser == "" {
 		adminUser = "admin"
 	}
@@ -308,6 +331,14 @@ func create(args []string) error {
 		}
 	}
 
+	if mediaProxy != "" {
+		fmt.Println("Setting up media proxy...")
+		if err := writeMediaProxyPlugin(dir, mediaProxy); err != nil {
+			output.Warn("could not set up media proxy: %v", err)
+			mediaProxy = ""
+		}
+	}
+
 	m := meta{
 		Slug:          slug,
 		Title:         title,
@@ -318,6 +349,7 @@ func create(args []string) error {
 		Redis:         useRedis,
 		PHPMyAdmin:    usePHPMyAdmin,
 		XDebug:        useXDebug,
+		MediaProxy:    mediaProxy,
 		CreatedAt:     time.Now(),
 	}
 	if err := saveMeta(dir, m); err != nil {
@@ -552,6 +584,148 @@ func dbExport(args []string) error {
 	return nil
 }
 
+// mediaProxyCmd dispatches `wpdev site media-proxy <set|show|remove>`.
+func mediaProxyCmd(args []string) error {
+	if len(args) == 0 {
+		fmt.Println("usage: wpdev site media-proxy <set|show|remove> <slug> [url]")
+		return nil
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "set":
+		return mediaProxySet(rest)
+	case "show":
+		return mediaProxyShow(rest)
+	case "remove":
+		return mediaProxyRemove(rest)
+	default:
+		return fmt.Errorf("unknown media-proxy subcommand %q", sub)
+	}
+}
+
+func mediaProxySet(args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: wpdev site media-proxy set <slug> <url>")
+	}
+	slug, url := args[0], args[1]
+	if err := validate.Slug(slug); err != nil {
+		return err
+	}
+	if err := validateMediaProxyURL(url); err != nil {
+		return err
+	}
+	dir, err := requireProject(slug)
+	if err != nil {
+		return err
+	}
+	if err := writeMediaProxyPlugin(dir, url); err != nil {
+		return err
+	}
+
+	m, err := loadMeta(dir)
+	if err != nil {
+		m = &meta{Slug: slug}
+	}
+	m.MediaProxy = url
+	if err := saveMeta(dir, *m); err != nil {
+		output.Warn("could not save site metadata: %v", err)
+	}
+
+	output.Success("media proxy for %q set to %s", slug, url)
+	return nil
+}
+
+func mediaProxyShow(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: wpdev site media-proxy show <slug>")
+	}
+	slug := args[0]
+	if err := validate.Slug(slug); err != nil {
+		return err
+	}
+	dir, err := requireProject(slug)
+	if err != nil {
+		return err
+	}
+	m, err := loadMeta(dir)
+	if err != nil || m.MediaProxy == "" {
+		fmt.Printf("No media proxy configured for %q\n", slug)
+		return nil
+	}
+	fmt.Printf("Media proxy for %q: %s\n", slug, m.MediaProxy)
+	return nil
+}
+
+func mediaProxyRemove(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: wpdev site media-proxy remove <slug>")
+	}
+	slug := args[0]
+	if err := validate.Slug(slug); err != nil {
+		return err
+	}
+	dir, err := requireProject(slug)
+	if err != nil {
+		return err
+	}
+	if err := removeMediaProxyPlugin(dir); err != nil {
+		return err
+	}
+
+	m, err := loadMeta(dir)
+	if err == nil {
+		m.MediaProxy = ""
+		if err := saveMeta(dir, *m); err != nil {
+			output.Warn("could not save site metadata: %v", err)
+		}
+	}
+
+	output.Success("media proxy removed from %q", slug)
+	return nil
+}
+
+func validateMediaProxyURL(url string) error {
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		return fmt.Errorf("invalid media proxy URL %q — must start with http:// or https://", url)
+	}
+	return nil
+}
+
+const mediaProxyFileName = "wpdev-media-proxy.php"
+
+// writeMediaProxyPlugin drops a small mu-plugin into the site that
+// transparently falls back to a remote (typically production) domain for
+// any upload that doesn't exist on disk locally — so large media libraries
+// don't need to be synced down just to develop. It rewrites URLs WordPress
+// itself generates (media library, content, srcset) and also 302-redirects
+// any direct hit that 404s under /wp-content/uploads/, so hardcoded or
+// hotlinked image URLs fall back too. Works identically under nginx-fpm
+// and apache-fpm since it's pure PHP, no webserver config needed.
+func writeMediaProxyPlugin(dir, proxyURL string) error {
+	muDir := filepath.Join(dir, "wp-content", "mu-plugins")
+	if err := os.MkdirAll(muDir, 0o755); err != nil {
+		return fmt.Errorf("could not create mu-plugins dir: %w", err)
+	}
+	tmpl, err := templatesFS.ReadFile("templates/" + mediaProxyFileName)
+	if err != nil {
+		return fmt.Errorf("could not read embedded media-proxy template: %w", err)
+	}
+	content := strings.ReplaceAll(string(tmpl), "{{PROXY_URL}}", strings.TrimRight(proxyURL, "/"))
+	path := filepath.Join(muDir, mediaProxyFileName)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		return fmt.Errorf("could not write mu-plugin: %w", err)
+	}
+	return nil
+}
+
+func removeMediaProxyPlugin(dir string) error {
+	path := filepath.Join(dir, "wp-content", "mu-plugins", mediaProxyFileName)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("could not remove mu-plugin: %w", err)
+	}
+	return nil
+}
+
 func boolPtr(b bool) *bool { return &b }
 
 // nextArg returns args[i+1] along with the advanced index, erroring instead
@@ -628,6 +802,9 @@ func printSiteInfo(dir string, m meta) {
 		fmt.Printf("  XDebug:      enabled (toggle with: wpdev site exec %s -- xdebug on|off)\n", m.Slug)
 	} else {
 		fmt.Printf("  XDebug:      disabled\n")
+	}
+	if m.MediaProxy != "" {
+		fmt.Printf("  Media proxy: %s (missing uploads fall back here)\n", m.MediaProxy)
 	}
 }
 
