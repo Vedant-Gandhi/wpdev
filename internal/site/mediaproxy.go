@@ -1,0 +1,157 @@
+package site
+
+import (
+	"embed"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"wpdev/internal/output"
+	"wpdev/internal/validate"
+)
+
+//go:embed templates/media-proxy.php
+var templatesFS embed.FS
+
+const mediaProxyFileName = "media-proxy.php"
+
+// mediaProxyCmd dispatches `wpdev site media-proxy <set|show|remove>`.
+func mediaProxyCmd(args []string) error {
+	if len(args) == 0 {
+		fmt.Println("usage: wpdev site media-proxy <set|show|remove> <slug> [url]")
+		return nil
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "set":
+		return mediaProxySet(rest)
+	case "show":
+		return mediaProxyShow(rest)
+	case "remove":
+		return mediaProxyRemove(rest)
+	default:
+		return fmt.Errorf("unknown media-proxy subcommand %q", sub)
+	}
+}
+
+func mediaProxySet(args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: wpdev site media-proxy set <slug> <url>")
+	}
+	slug, url := args[0], args[1]
+	if err := validate.Slug(slug); err != nil {
+		return err
+	}
+	if err := validateMediaProxyURL(url); err != nil {
+		return err
+	}
+	dir, err := requireProject(slug)
+	if err != nil {
+		return err
+	}
+	if err := writeMediaProxyPlugin(dir, url); err != nil {
+		return err
+	}
+
+	m, err := loadMeta(dir)
+	if err != nil {
+		m = &meta{Slug: slug}
+	}
+	m.MediaProxy = url
+	if err := saveMeta(dir, *m); err != nil {
+		output.Warn("could not save site metadata: %v", err)
+	}
+
+	output.Success("media proxy for %q set to %s", slug, url)
+	return nil
+}
+
+func mediaProxyShow(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: wpdev site media-proxy show <slug>")
+	}
+	slug := args[0]
+	if err := validate.Slug(slug); err != nil {
+		return err
+	}
+	dir, err := requireProject(slug)
+	if err != nil {
+		return err
+	}
+	m, err := loadMeta(dir)
+	if err != nil || m.MediaProxy == "" {
+		fmt.Printf("No media proxy configured for %q\n", slug)
+		return nil
+	}
+	fmt.Printf("Media proxy for %q: %s\n", slug, m.MediaProxy)
+	return nil
+}
+
+func mediaProxyRemove(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: wpdev site media-proxy remove <slug>")
+	}
+	slug := args[0]
+	if err := validate.Slug(slug); err != nil {
+		return err
+	}
+	dir, err := requireProject(slug)
+	if err != nil {
+		return err
+	}
+	if err := removeMediaProxyPlugin(dir); err != nil {
+		return err
+	}
+
+	m, err := loadMeta(dir)
+	if err == nil {
+		m.MediaProxy = ""
+		if err := saveMeta(dir, *m); err != nil {
+			output.Warn("could not save site metadata: %v", err)
+		}
+	}
+
+	output.Success("media proxy removed from %q", slug)
+	return nil
+}
+
+func validateMediaProxyURL(url string) error {
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		return fmt.Errorf("invalid media proxy URL %q — must start with http:// or https://", url)
+	}
+	return nil
+}
+
+// writeMediaProxyPlugin drops a small mu-plugin into the site that
+// 302-redirects any request under /wp-content/uploads/ that 404s locally
+// to the same path on the remote (typically production) domain — nothing
+// is fetched, streamed, or written to disk by this site. A real local
+// upload is never touched by this — it already exists on disk, so the
+// file_exists() check short-circuits before any redirect happens. Works
+// identically under nginx-fpm and apache-fpm since it's pure PHP, no
+// webserver config needed.
+func writeMediaProxyPlugin(dir, proxyURL string) error {
+	muDir := filepath.Join(dir, "wp-content", "mu-plugins")
+	if err := os.MkdirAll(muDir, 0o755); err != nil {
+		return fmt.Errorf("could not create mu-plugins dir: %w", err)
+	}
+	tmpl, err := templatesFS.ReadFile("templates/" + mediaProxyFileName)
+	if err != nil {
+		return fmt.Errorf("could not read embedded media-proxy template: %w", err)
+	}
+	content := strings.ReplaceAll(string(tmpl), "{{PROXY_URL}}", strings.TrimRight(proxyURL, "/"))
+	path := filepath.Join(muDir, mediaProxyFileName)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		return fmt.Errorf("could not write mu-plugin: %w", err)
+	}
+	return nil
+}
+
+func removeMediaProxyPlugin(dir string) error {
+	path := filepath.Join(dir, "wp-content", "mu-plugins", mediaProxyFileName)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("could not remove mu-plugin: %w", err)
+	}
+	return nil
+}

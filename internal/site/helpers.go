@@ -1,0 +1,63 @@
+package site
+
+import (
+	crand "crypto/rand"
+	"fmt"
+	"math/big"
+
+	"wpdev/internal/prompt"
+	"wpdev/internal/validate"
+)
+
+func boolPtr(b bool) *bool { return &b }
+
+// nextArg returns args[i+1] along with the advanced index, erroring instead
+// of panicking if the flag at args[i] has no following value.
+func nextArg(args []string, i int) (string, int, error) {
+	if i+1 >= len(args) {
+		return "", i, fmt.Errorf("flag %q requires a value", args[i])
+	}
+	return args[i+1], i + 1, nil
+}
+
+// resolveBool resolves a tri-state --flag/--no-flag pair against an
+// explicit flag value, --yes (uses def), or an interactive prompt.
+func resolveBool(flagVal *bool, label string, yes bool, def bool) bool {
+	if flagVal != nil {
+		return *flagVal
+	}
+	if yes {
+		return def
+	}
+	return prompt.ConfirmDefault(label, def)
+}
+
+func resolve(current, label string, opts []string, yes bool, defaultVal string) (string, error) {
+	if current != "" {
+		if err := validate.InList(current, opts); err != nil {
+			return "", err
+		}
+		return current, nil
+	}
+	if yes {
+		return defaultVal, nil
+	}
+	return prompt.SelectOne(label, opts)
+}
+
+func generatePassword(n int) string {
+	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = charset[cryptoRandInt(len(charset))]
+	}
+	return string(b)
+}
+
+func cryptoRandInt(max int) int {
+	n, err := crand.Int(crand.Reader, big.NewInt(int64(max)))
+	if err != nil {
+		return 0
+	}
+	return int(n.Int64())
+}
