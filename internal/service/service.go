@@ -62,6 +62,9 @@ func toggle(args []string, adding bool) error {
 	for i < len(args) {
 		switch args[i] {
 		case "--service":
+			if i+1 >= len(args) {
+				return fmt.Errorf("flag %q requires a value", args[i])
+			}
 			i++
 			service = args[i]
 		default:

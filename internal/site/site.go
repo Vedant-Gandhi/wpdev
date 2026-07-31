@@ -118,31 +118,24 @@ func create(args []string) error {
 
 	i := 0
 	for i < len(args) {
+		var err error
 		switch args[i] {
 		case "--php":
-			i++
-			php = args[i]
+			php, i, err = nextArg(args, i)
 		case "--wp":
-			i++
-			wp = args[i]
+			wp, i, err = nextArg(args, i)
 		case "--db":
-			i++
-			db = args[i]
+			db, i, err = nextArg(args, i)
 		case "--webserver":
-			i++
-			webserver = args[i]
+			webserver, i, err = nextArg(args, i)
 		case "--title":
-			i++
-			title = args[i]
+			title, i, err = nextArg(args, i)
 		case "--admin-user":
-			i++
-			adminUser = args[i]
+			adminUser, i, err = nextArg(args, i)
 		case "--admin-email":
-			i++
-			adminEmail = args[i]
+			adminEmail, i, err = nextArg(args, i)
 		case "--admin-password":
-			i++
-			adminPass = args[i]
+			adminPass, i, err = nextArg(args, i)
 		case "-y", "--yes":
 			yes = true
 		case "--elasticsearch":
@@ -167,6 +160,9 @@ func create(args []string) error {
 			} else {
 				return fmt.Errorf("unknown flag %q", args[i])
 			}
+		}
+		if err != nil {
+			return err
 		}
 		i++
 	}
@@ -343,10 +339,13 @@ func login(args []string) error {
 	var slug, user string
 	i := 0
 	for i < len(args) {
+		var err error
 		switch args[i] {
 		case "--user":
-			i++
-			user = args[i]
+			user, i, err = nextArg(args, i)
+			if err != nil {
+				return err
+			}
 		default:
 			if !strings.HasPrefix(args[i], "-") {
 				slug = args[i]
@@ -375,7 +374,9 @@ func login(args []string) error {
 	// login command next regardless.
 	_ = ddev.Run(dir, "wp", "package", "install", "wp-cli/login-command")
 
-	url, err := ddev.Output(dir, "wp", "login", "create", user, "--url-only")
+	// "--" stops wp-cli from parsing `user` as a flag if it happens to
+	// start with a dash.
+	url, err := ddev.Output(dir, "wp", "login", "create", "--url-only", "--", user)
 	if err != nil {
 		return fmt.Errorf("could not generate login link (is wp-cli/login-command installed?): %w", err)
 	}
@@ -411,10 +412,13 @@ func dbImport(args []string) error {
 	var slug, source, searchReplace string
 	i := 0
 	for i < len(args) {
+		var err error
 		switch args[i] {
 		case "--search-replace":
-			i++
-			searchReplace = args[i]
+			searchReplace, i, err = nextArg(args, i)
+			if err != nil {
+				return err
+			}
 		default:
 			if !strings.HasPrefix(args[i], "-") {
 				if slug == "" {
@@ -470,7 +474,9 @@ func dbImport(args []string) error {
 
 	if searchReplace != "" {
 		fmt.Println("Running search-replace...")
-		if err := ddev.Run(dir, "wp", "search-replace", searchFrom, searchTo, "--all-tables", "--precise"); err != nil {
+		// "--" stops wp-cli from parsing searchFrom/searchTo as flags if
+		// either happens to start with a dash.
+		if err := ddev.Run(dir, "wp", "search-replace", "--all-tables", "--precise", "--", searchFrom, searchTo); err != nil {
 			return err
 		}
 	}
@@ -548,6 +554,15 @@ func dbExport(args []string) error {
 
 func boolPtr(b bool) *bool { return &b }
 
+// nextArg returns args[i+1] along with the advanced index, erroring instead
+// of panicking if the flag at args[i] has no following value.
+func nextArg(args []string, i int) (string, int, error) {
+	if i+1 >= len(args) {
+		return "", i, fmt.Errorf("flag %q requires a value", args[i])
+	}
+	return args[i+1], i + 1, nil
+}
+
 // resolveBool resolves a tri-state --flag/--no-flag pair against an
 // explicit flag value, --yes (uses def), or an interactive prompt.
 func resolveBool(flagVal *bool, label string, yes bool, def bool) bool {
@@ -578,7 +593,7 @@ func resolve(current, label string, opts []string, yes bool, defaultVal string) 
 func printSiteInfo(dir string, m meta) {
 	fmt.Println()
 	output.Success("site %q ready", m.Slug)
-	fmt.Printf("  Path to project:   %s\n", dir)
+	fmt.Printf("  Directory:   %s\n", dir)
 	fmt.Printf("  Site:        https://%s.ddev.site\n", m.Slug)
 	fmt.Printf("  WP Admin:    https://%s.ddev.site/wp-admin\n", m.Slug)
 	fmt.Printf("  Login:       %s / %s\n", m.AdminUser, m.AdminPassword)
