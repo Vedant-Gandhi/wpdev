@@ -12,7 +12,7 @@ readonly BIN_DEST="/usr/local/bin/wpdev"
 readonly MAN_DEST="/usr/local/share/man/man1/wpdev.1"
 
 die() {
-  echo "✗ $*" >&2
+  echo "Stopping the process due to following reason: $*" >&2
   exit 1
 }
 

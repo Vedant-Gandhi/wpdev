@@ -4,14 +4,16 @@ import (
 	crand "crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
+	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"wpdev/internal/ddev"
+	"wpdev/internal/output"
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
 	"wpdev/internal/versions"
@@ -25,6 +27,10 @@ type meta struct {
 	AdminUser     string    `json:"admin_user"`
 	AdminPassword string    `json:"admin_password"`
 	AdminEmail    string    `json:"admin_email"`
+	Elasticsearch bool      `json:"elasticsearch"`
+	Redis         bool      `json:"redis"`
+	PHPMyAdmin    bool      `json:"phpmyadmin"`
+	XDebug        bool      `json:"xdebug"`
 	CreatedAt     time.Time `json:"created_at"`
 }
 
@@ -75,7 +81,7 @@ func loadMeta(dir string) (*meta, error) {
 // Run dispatches `wpdev site <subcommand>`.
 func Run(args []string) error {
 	if len(args) == 0 {
-		fmt.Println("usage: wpdev site <create|list|start|stop|delete|ssh|exec|wp> ...")
+		fmt.Println("usage: wpdev site <create|list|start|stop|delete|ssh|exec|wp|login|db> ...")
 		return nil
 	}
 	sub, rest := args[0], args[1:]
@@ -96,38 +102,65 @@ func Run(args []string) error {
 		return execIn(rest)
 	case "wp":
 		return wpCli(rest)
+	case "login":
+		return login(rest)
+	case "db":
+		return dbCmd(rest)
 	default:
 		return fmt.Errorf("unknown site subcommand %q", sub)
 	}
 }
 
 func create(args []string) error {
-	var slug, php, wp, db, webserver, editor, title, adminUser, adminEmail, adminPass string
+	var slug, php, wp, db, webserver, title, adminUser, adminEmail, adminPass string
 	var yes bool
+	var elasticsearch, redis, phpmyadmin, xdebug *bool
 
 	i := 0
 	for i < len(args) {
 		switch args[i] {
 		case "--php":
-			i++; php = args[i]
+			i++
+			php = args[i]
 		case "--wp":
-			i++; wp = args[i]
+			i++
+			wp = args[i]
 		case "--db":
-			i++; db = args[i]
+			i++
+			db = args[i]
 		case "--webserver":
-			i++; webserver = args[i]
-		case "--editor":
-			i++; editor = args[i]
+			i++
+			webserver = args[i]
 		case "--title":
-			i++; title = args[i]
+			i++
+			title = args[i]
 		case "--admin-user":
-			i++; adminUser = args[i]
+			i++
+			adminUser = args[i]
 		case "--admin-email":
-			i++; adminEmail = args[i]
+			i++
+			adminEmail = args[i]
 		case "--admin-password":
-			i++; adminPass = args[i]
+			i++
+			adminPass = args[i]
 		case "-y", "--yes":
 			yes = true
+		case "--elasticsearch":
+			elasticsearch = boolPtr(true)
+		case "--no-elasticsearch":
+			elasticsearch = boolPtr(false)
+		case "--redis":
+			redis = boolPtr(true)
+		case "--no-redis":
+			redis = boolPtr(false)
+		case "--phpmyadmin":
+			phpmyadmin = boolPtr(true)
+		case "--no-phpmyadmin":
+			phpmyadmin = boolPtr(false)
+		case "--xdebug":
+			xdebug = boolPtr(true)
+		case "--no-xdebug":
+			xdebug = boolPtr(false)
 		default:
 			if !strings.HasPrefix(args[i], "-") {
 				slug = args[i]
@@ -161,22 +194,16 @@ func create(args []string) error {
 	dbOpts := versions.DB()
 	webOpts := versions.Webserver()
 
-	php, err = resolve(php, "PHP version", phpOpts, yes, phpOpts[len(phpOpts)-1])
-	if err != nil {
-		return err
-	}
-	wp, err = resolve(wp, "WordPress version", wpOpts, yes, wpOpts[0])
-	if err != nil {
-		return err
-	}
-	db, err = resolve(db, "Database", dbOpts, yes, dbOpts[0])
-	if err != nil {
-		return err
-	}
-	webserver, err = resolve(webserver, "Webserver", webOpts, yes, webOpts[0])
-	if err != nil {
-		return err
-	}
+	// Prompt order:
+	// 1. Site title
+	// 2. PHP version
+	// 3. WordPress version
+	// 4. Database
+	// 5. Webserver
+	// 6. Elasticsearch (default no)
+	// 7. Redis (default no)
+	// 8. phpMyAdmin (default yes)
+	// 9. XDebug (default yes)
 
 	if title == "" {
 		if yes {
@@ -188,6 +215,30 @@ func create(args []string) error {
 			}
 		}
 	}
+
+	php, err = resolve(php, "PHP version", phpOpts, yes, phpOpts[0])
+	if err != nil {
+		return err
+	}
+	wp, err = resolve(wp, "WordPress version", wpOpts, yes, wpOpts[0])
+	if err != nil {
+		return err
+	}
+
+	db, err = resolve(db, "Database", dbOpts, yes, dbOpts[0])
+	if err != nil {
+		return err
+	}
+	webserver, err = resolve(webserver, "Webserver", webOpts, yes, webOpts[0])
+	if err != nil {
+		return err
+	}
+
+	useElasticsearch := resolveBool(elasticsearch, "Do you want Elasticsearch?", yes, false)
+	useRedis := resolveBool(redis, "Do you want Redis?", yes, false)
+	usePHPMyAdmin := resolveBool(phpmyadmin, "Do you want phpMyAdmin?", yes, true)
+	useXDebug := resolveBool(xdebug, "Do you want XDebug?", yes, true)
+
 	if adminUser == "" {
 		adminUser = "admin"
 	}
@@ -209,7 +260,7 @@ func create(args []string) error {
 		"--php-version="+php,
 		"--webserver-type="+webserver,
 		"--database="+db,
-		"--xdebug-enabled=true",
+		fmt.Sprintf("--xdebug-enabled=%t", useXDebug),
 	); err != nil {
 		return err
 	}
@@ -234,12 +285,31 @@ func create(args []string) error {
 		return err
 	}
 
-	// phpMyAdmin isn't bundled by default anymore — add it as a ddev add-on.
-	fmt.Println("Adding phpMyAdmin...")
-	if err := ddev.Run(dir, "add-on", "get", "ddev/ddev-phpmyadmin"); err != nil {
-		fmt.Printf("⚠ could not add phpMyAdmin: %v\n", err)
-	} else if err := ddev.Run(dir, "restart"); err != nil {
-		fmt.Printf("⚠ restart after adding phpMyAdmin failed: %v\n", err)
+	if usePHPMyAdmin {
+		fmt.Println("Adding phpMyAdmin...")
+		if err := ddev.Run(dir, "add-on", "get", "ddev/ddev-phpmyadmin"); err != nil {
+			output.Warn("could not add phpMyAdmin: %v", err)
+			usePHPMyAdmin = false
+		}
+	}
+	if useRedis {
+		fmt.Println("Adding Redis...")
+		if err := ddev.Run(dir, "add-on", "get", "ddev/ddev-redis"); err != nil {
+			output.Warn("could not add Redis: %v", err)
+			useRedis = false
+		}
+	}
+	if useElasticsearch {
+		fmt.Println("Adding Elasticsearch...")
+		if err := ddev.Run(dir, "add-on", "get", "ddev/ddev-elasticsearch"); err != nil {
+			output.Warn("could not add Elasticsearch: %v", err)
+			useElasticsearch = false
+		}
+	}
+	if usePHPMyAdmin || useRedis || useElasticsearch {
+		if err := ddev.Run(dir, "restart"); err != nil {
+			output.Warn("restart after adding add-ons failed: %v", err)
+		}
 	}
 
 	m := meta{
@@ -248,19 +318,246 @@ func create(args []string) error {
 		AdminUser:     adminUser,
 		AdminPassword: adminPass,
 		AdminEmail:    adminEmail,
+		Elasticsearch: useElasticsearch,
+		Redis:         useRedis,
+		PHPMyAdmin:    usePHPMyAdmin,
+		XDebug:        useXDebug,
 		CreatedAt:     time.Now(),
 	}
 	if err := saveMeta(dir, m); err != nil {
-		fmt.Printf("⚠ could not save site metadata: %v\n", err)
+		output.Warn("could not save site metadata: %v", err)
 	}
 
 	printSiteInfo(dir, m)
 
-	if err := openEditor(dir, editor, yes); err != nil {
-		fmt.Printf("⚠ could not open editor: %v\n", err)
+	return nil
+}
+
+// login generates a one-time magic login URL (no password needed) using
+// the wp-cli/login-command package — the same trick VIP CLI's login
+// shortcut relies on. The package is installed on first use per-project.
+func login(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: wpdev site login <slug> [--user <username>]")
+	}
+	var slug, user string
+	i := 0
+	for i < len(args) {
+		switch args[i] {
+		case "--user":
+			i++
+			user = args[i]
+		default:
+			if !strings.HasPrefix(args[i], "-") {
+				slug = args[i]
+			}
+		}
+		i++
+	}
+	if err := validate.Slug(slug); err != nil {
+		return err
+	}
+	dir, err := requireProject(slug)
+	if err != nil {
+		return err
 	}
 
+	if user == "" {
+		if m, err := loadMeta(dir); err == nil && m.AdminUser != "" {
+			user = m.AdminUser
+		} else {
+			user = "admin"
+		}
+	}
+
+	// Installing an already-installed package is a harmless no-op error in
+	// wp-cli, so we don't treat a failure here as fatal — just try the
+	// login command next regardless.
+	_ = ddev.Run(dir, "wp", "package", "install", "wp-cli/login-command")
+
+	url, err := ddev.Output(dir, "wp", "login", "create", user, "--url-only")
+	if err != nil {
+		return fmt.Errorf("could not generate login link (is wp-cli/login-command installed?): %w", err)
+	}
+	url = strings.TrimSpace(url)
+
+	output.Success("one-time login link for %q (%s)", slug, user)
+	fmt.Println("  " + url)
 	return nil
+}
+
+// dbCmd dispatches `wpdev site db <import|export>`.
+func dbCmd(args []string) error {
+	if len(args) == 0 {
+		fmt.Println("usage: wpdev site db <import|export> <slug> ...")
+		return nil
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "import":
+		return dbImport(rest)
+	case "export":
+		return dbExport(rest)
+	default:
+		return fmt.Errorf("unknown db subcommand %q", sub)
+	}
+}
+
+// dbImport imports a database dump into a site. The source can be a local
+// file path or an http(s) URL — URLs are downloaded to a temp file first.
+// If --search-replace old,new is given, a wp search-replace is run across
+// all tables immediately after the import.
+func dbImport(args []string) error {
+	var slug, source, searchReplace string
+	i := 0
+	for i < len(args) {
+		switch args[i] {
+		case "--search-replace":
+			i++
+			searchReplace = args[i]
+		default:
+			if !strings.HasPrefix(args[i], "-") {
+				if slug == "" {
+					slug = args[i]
+				} else {
+					source = args[i]
+				}
+			} else {
+				return fmt.Errorf("unknown flag %q", args[i])
+			}
+		}
+		i++
+	}
+	if slug == "" || source == "" {
+		return fmt.Errorf("usage: wpdev site db import <slug> <path-or-url> [--search-replace old,new]")
+	}
+	if err := validate.Slug(slug); err != nil {
+		return err
+	}
+
+	var searchFrom, searchTo string
+	if searchReplace != "" {
+		parts := strings.SplitN(searchReplace, ",", 2)
+		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+			return fmt.Errorf("--search-replace requires both a search and a replace value, e.g. --search-replace old.example.com,new.example.com")
+		}
+		searchFrom, searchTo = parts[0], parts[1]
+	}
+
+	dir, err := requireProject(slug)
+	if err != nil {
+		return err
+	}
+
+	localPath := source
+	if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
+		fmt.Println("Downloading database dump...")
+		localPath, err = downloadToTemp(source)
+		if err != nil {
+			return fmt.Errorf("failed to download %s: %w", source, err)
+		}
+		defer os.Remove(localPath)
+	} else {
+		if _, err := os.Stat(localPath); err != nil {
+			return fmt.Errorf("no file found at %s", localPath)
+		}
+	}
+
+	fmt.Println("Importing database...")
+	if err := ddev.Run(dir, "import-db", "--src="+localPath); err != nil {
+		return err
+	}
+
+	if searchReplace != "" {
+		fmt.Println("Running search-replace...")
+		if err := ddev.Run(dir, "wp", "search-replace", searchFrom, searchTo, "--all-tables", "--precise"); err != nil {
+			return err
+		}
+	}
+
+	output.Success("database imported into %q", slug)
+	return nil
+}
+
+// downloadToTemp fetches a URL to a temp file, preserving the source's
+// extension (.sql, .sql.gz, .tar.gz, ...) so ddev can detect the format.
+func downloadToTemp(url string) (string, error) {
+	client := &http.Client{Timeout: 5 * time.Minute}
+	resp, err := client.Get(url)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("unexpected status %s", resp.Status)
+	}
+
+	ext := filepath.Ext(url)
+	if strings.Contains(url, ".sql.gz") {
+		ext = ".sql.gz"
+	} else if strings.Contains(url, ".tar.gz") {
+		ext = ".tar.gz"
+	}
+	if ext == "" {
+		ext = ".sql"
+	}
+
+	f, err := os.CreateTemp("", "wpdev-import-*"+ext)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	if _, err := io.Copy(f, resp.Body); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// dbExport exports a site's database to a local file. Defaults to
+// <slug>-<timestamp>.sql.gz in the current directory if no path is given.
+func dbExport(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: wpdev site db export <slug> [output-path]")
+	}
+	slug := args[0]
+	if err := validate.Slug(slug); err != nil {
+		return err
+	}
+	dir, err := requireProject(slug)
+	if err != nil {
+		return err
+	}
+
+	outPath := ""
+	if len(args) > 1 {
+		outPath = args[1]
+	} else {
+		outPath = fmt.Sprintf("%s-%s.sql.gz", slug, time.Now().Format("20060102-150405"))
+	}
+
+	fmt.Println("Exporting database...")
+	if err := ddev.Run(dir, "export-db", "--file="+outPath); err != nil {
+		return err
+	}
+
+	output.Success("database exported to %s", outPath)
+	return nil
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+// resolveBool resolves a tri-state --flag/--no-flag pair against an
+// explicit flag value, --yes (uses def), or an interactive prompt.
+func resolveBool(flagVal *bool, label string, yes bool, def bool) bool {
+	if flagVal != nil {
+		return *flagVal
+	}
+	if yes {
+		return def
+	}
+	return prompt.ConfirmDefault(label, def)
 }
 
 func resolve(current, label string, opts []string, yes bool, defaultVal string) (string, error) {
@@ -279,17 +576,20 @@ func resolve(current, label string, opts []string, yes bool, defaultVal string) 
 // printSiteInfo prints the site URL, mailpit/phpMyAdmin URLs, and admin
 // credentials right after creation, and is reused by `site list` per-site.
 func printSiteInfo(dir string, m meta) {
-	fmt.Printf("\n✓ Site %q ready\n", m.Slug)
+	fmt.Println()
+	output.Success("site %q ready", m.Slug)
+	fmt.Printf("  Path to project:   %s\n", dir)
 	fmt.Printf("  Site:        https://%s.ddev.site\n", m.Slug)
-	fmt.Printf("  Admin:       https://%s.ddev.site/wp-admin  (%s / %s)\n", m.Slug, m.AdminUser, m.AdminPassword)
+	fmt.Printf("  WP Admin:    https://%s.ddev.site/wp-admin\n", m.Slug)
+	fmt.Printf("  Login:       %s / %s\n", m.AdminUser, m.AdminPassword)
 	fmt.Printf("  Email:       %s\n", m.AdminEmail)
 
 	if out, err := ddev.Output(dir, "describe", "-j"); err == nil {
 		var parsed struct {
 			Raw struct {
-				MailpitURL     string `json:"mailpit_url"`
-				MailpitHTTPS   string `json:"mailpit_https_url"`
-				PHPMyAdminURL  string `json:"dbinfo,omitempty"`
+				MailpitURL    string `json:"mailpit_url"`
+				MailpitHTTPS  string `json:"mailpit_https_url"`
+				PHPMyAdminURL string `json:"dbinfo,omitempty"`
 			} `json:"raw"`
 		}
 		if json.Unmarshal([]byte(out), &parsed) == nil {
@@ -300,9 +600,20 @@ func printSiteInfo(dir string, m meta) {
 			}
 		}
 	}
-	// phpMyAdmin URL follows a predictable ddev convention once the add-on is installed.
-	fmt.Printf("  phpMyAdmin:  https://%s.ddev.site:8037\n", m.Slug)
-	fmt.Printf("  XDebug:      enabled (toggle with: wpdev site exec %s -- xdebug on|off)\n", m.Slug)
+	if m.PHPMyAdmin {
+		fmt.Printf("  phpMyAdmin:  https://%s.ddev.site:8037\n", m.Slug)
+	}
+	if m.Redis {
+		fmt.Printf("  Redis:       %s-redis:6379\n", m.Slug)
+	}
+	if m.Elasticsearch {
+		fmt.Printf("  Elasticsearch: https://%s.ddev.site:9200\n", m.Slug)
+	}
+	if m.XDebug {
+		fmt.Printf("  XDebug:      enabled (toggle with: wpdev site exec %s -- xdebug on|off)\n", m.Slug)
+	} else {
+		fmt.Printf("  XDebug:      disabled\n")
+	}
 }
 
 func generatePassword(n int) string {
@@ -320,33 +631,6 @@ func cryptoRandInt(max int) int {
 		return 0
 	}
 	return int(n.Int64())
-}
-
-var validEditors = []string{"code", "cursor", "webstorm", "phpstorm", "subl", "vim", "none"}
-
-func openEditor(dir, editor string, yes bool) error {
-	if editor == "" {
-		if yes {
-			return nil
-		}
-		var err error
-		editor, err = prompt.SelectOne("Open in editor?", validEditors)
-		if err != nil {
-			return err
-		}
-	}
-	if editor == "none" {
-		return nil
-	}
-	if err := validate.InList(editor, validEditors); err != nil {
-		return err
-	}
-	bin, err := exec.LookPath(editor)
-	if err != nil {
-		return fmt.Errorf("%q not found on PATH — is it installed?", editor)
-	}
-	cmd := exec.Command(bin, dir)
-	return cmd.Start()
 }
 
 func list() error {
@@ -441,7 +725,7 @@ func del(args []string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	fmt.Printf("✓ Site %q deleted\n", slug)
+	output.Success("site %q deleted", slug)
 	return nil
 }
 

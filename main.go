@@ -4,31 +4,55 @@ import (
 	"fmt"
 	"os"
 
+	"wpdev/internal/output"
 	"wpdev/internal/preflight"
 	"wpdev/internal/service"
 	"wpdev/internal/site"
 	"wpdev/internal/versions"
 )
 
+// command describes one top-level subcommand: its name, help text, and the
+// handler to invoke. usage() and main()'s dispatch both read from this
+// single list, so adding a command means adding one entry here.
+type command struct {
+	name string
+	desc string
+	run  func(args []string) error
+}
+
+var commands = []command{
+	{"site", "Manage WordPress sites (create, list, start, stop, delete, ssh, exec, wp, login, db)", site.Run},
+	{"service", "Manage add-on services (redis, elasticsearch)", service.Run},
+	{"versions", "Show available PHP/WordPress/DB versions (list, clear-cache)", versions.Run},
+}
+
 func usage() {
-	fmt.Println(`wpdev — ddev-based WordPress dev environment manager
+	fmt.Println("wpdev: A ddev-based WordPress dev environment manager")
+	fmt.Println()
+	fmt.Println("USAGE:")
+	fmt.Println("  wpdev <command> [subcommand] [flags]")
+	fmt.Println()
+	fmt.Println("COMMANDS:")
 
-USAGE:
-  wpdev <command> [subcommand] [flags]
+	nameWidth := len("help")
+	for _, c := range commands {
+		if len(c.name) > nameWidth {
+			nameWidth = len(c.name)
+		}
+	}
+	for _, c := range commands {
+		fmt.Printf("  %-*s  %s\n", nameWidth, c.name, c.desc)
+	}
+	fmt.Printf("  %-*s  %s\n", nameWidth, "help", "Show this help")
 
-COMMANDS:
-  site      Manage WordPress sites (create, list, start, stop, delete, ssh, exec, wp)
-  service   Manage add-on services (redis, elasticsearch)
-  versions  Show available PHP/WordPress/DB versions
-  help      Show this help
-
-Run any subcommand with no flags to enter interactive mode.
-See 'man wpdev' for full documentation.`)
+	fmt.Println()
+	fmt.Println("Run any subcommand with no flags to enter interactive mode.")
+	fmt.Println("See 'man wpdev' for full documentation.")
 }
 
 func main() {
 	if err := preflight.CheckDDEV(); err != nil {
-		fmt.Fprintln(os.Stderr, "✗", err)
+		fmt.Fprintln(os.Stderr, output.Error("%v", err))
 		os.Exit(1)
 	}
 	preflight.CheckLandoConflict()
@@ -38,23 +62,23 @@ func main() {
 		return
 	}
 
-	var err error
-	switch os.Args[1] {
-	case "site":
-		err = site.Run(os.Args[2:])
-	case "service":
-		err = service.Run(os.Args[2:])
-	case "versions":
-		err = versions.Run(os.Args[2:])
-	case "help", "-h", "--help":
+	cmdName := os.Args[1]
+
+	if cmdName == "help" || cmdName == "-h" || cmdName == "--help" {
 		usage()
-	default:
-		fmt.Fprintf(os.Stderr, "unknown command '%s' — run 'wpdev help'\n", os.Args[1])
-		os.Exit(1)
+		return
 	}
 
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "✗", err)
-		os.Exit(1)
+	for _, c := range commands {
+		if c.name == cmdName {
+			if err := c.run(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, output.Error("%v", err))
+				os.Exit(1)
+			}
+			return
+		}
 	}
+
+	fmt.Fprintln(os.Stderr, output.Error("unknown command '%s' — run 'wpdev help'", cmdName))
+	os.Exit(1)
 }

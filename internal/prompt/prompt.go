@@ -33,10 +33,17 @@ func AskText(label, defaultVal string) (string, error) {
 
 // Confirm asks a yes/no question, defaulting to No.
 func Confirm(question string) bool {
+	return ConfirmDefault(question, false)
+}
+
+// ConfirmDefault asks a yes/no question with a caller-specified default,
+// used so we can default some prompts to Yes (phpMyAdmin, XDebug) and
+// others to No (Elasticsearch, Redis).
+func ConfirmDefault(question string, def bool) bool {
 	var ok bool
 	prompt := &survey.Confirm{
 		Message: question,
-		Default: false,
+		Default: def,
 	}
 	survey.AskOne(prompt, &ok)
 	return ok

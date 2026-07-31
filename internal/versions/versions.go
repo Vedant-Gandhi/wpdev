@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"wpdev/internal/output"
 )
 
 func cacheDir() string {
@@ -42,6 +44,7 @@ func writeCache(name string, lines []string) {
 
 // PHP scrapes ddev's own validator error message for the supported PHP
 // version list, so this list never drifts from what ddev actually supports.
+// Returned latest-first, capped at 6 versions.
 func PHP() ([]string, error) {
 	if cached, ok := readCache("php.txt", 24*time.Hour); ok {
 		return cached, nil
@@ -74,15 +77,50 @@ func PHP() ([]string, error) {
 			versions = append(versions, v)
 		}
 	}
+
+	// Latest first, overall.
 	sort.Slice(versions, func(i, j int) bool {
-		return versionLess(versions[i], versions[j])
+		return versionLess(versions[j], versions[i])
 	})
+
+	// Show the 3 most recent versions of the current major, plus the 2
+	// most recent versions of the previous major (e.g. 8.4/8.3/8.2, 7.4/7.3).
+	versions = latestNPerMajor(versions, []int{3, 2})
 
 	writeCache("php.txt", versions)
 	return versions, nil
 }
 
-// WordPress returns the last 6 keys from WordPress.org's stable-check API.
+// latestNPerMajor walks a latest-first version list and takes counts[0]
+// entries from the first (highest) major version encountered, counts[1]
+// from the next distinct major, and so on. Assumes versions is already
+// sorted latest-first.
+func latestNPerMajor(versions []string, counts []int) []string {
+	var result []string
+	majorIdx := -1
+	var currentMajor string
+	takenInMajor := 0
+
+	for _, v := range versions {
+		major := strings.SplitN(v, ".", 2)[0]
+		if major != currentMajor {
+			majorIdx++
+			currentMajor = major
+			takenInMajor = 0
+			if majorIdx >= len(counts) {
+				break
+			}
+		}
+		if takenInMajor < counts[majorIdx] {
+			result = append(result, v)
+			takenInMajor++
+		}
+	}
+	return result
+}
+
+// WordPress returns the 6 most recent versions from WordPress.org's
+// stable-check API, latest first.
 func WordPress() ([]string, error) {
 	if cached, ok := readCache("wp.txt", 24*time.Hour); ok {
 		return cached, nil
@@ -123,8 +161,15 @@ func WordPress() ([]string, error) {
 	if len(versions) == 0 {
 		return nil, fmt.Errorf("no WordPress versions found")
 	}
+
+	// The API's key ordering is oldest -> newest, so the newest 6 are the
+	// last 6 keys. Reverse them so the returned slice is latest-first,
+	// matching PHP() and what we want to display to the user.
 	if len(versions) > 6 {
 		versions = versions[len(versions)-6:]
+	}
+	for i, j := 0, len(versions)-1; i < j; i, j = i+1, j-1 {
+		versions[i], versions[j] = versions[j], versions[i]
 	}
 
 	writeCache("wp.txt", versions)
@@ -139,8 +184,53 @@ func Webserver() []string {
 	return []string{"nginx-fpm", "apache-fpm"}
 }
 
+// ClearCache removes the cached php.txt/wp.txt files so the next call to
+// PHP() or WordPress() re-fetches from the network.
+func ClearCache() error {
+	dir := cacheDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to read cache dir: %w", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if name == "php.txt" || name == "wp.txt" {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("failed to remove %s: %w", name, err)
+			}
+		}
+	}
+	return nil
+}
+
 // Run handles the `wpdev versions` command.
 func Run(args []string) error {
+	if len(args) == 0 {
+		fmt.Println("usage: wpdev versions <list|clear-cache>")
+		return nil
+	}
+
+	switch args[0] {
+	case "list":
+		return list()
+	case "clear-cache":
+		if err := ClearCache(); err != nil {
+			return err
+		}
+		output.Success("versions cache cleared")
+		return nil
+	default:
+		return fmt.Errorf("unknown versions subcommand %q", args[0])
+	}
+}
+
+func list() error {
 	php, err := PHP()
 	if err != nil {
 		return err
@@ -156,20 +246,24 @@ func Run(args []string) error {
 	return nil
 }
 
-// versionLess compares two "MAJOR.MINOR" version strings numerically,
-// e.g. "8.10" should sort after "8.9", not before it like a plain
-// string comparison would put it.
+// versionLess compares two "MAJOR.MINOR"-style version strings numerically
+// across an arbitrary number of dot-separated segments, e.g. "8.10" sorts
+// after "8.9", and "6.4.3" compares correctly against "6.4".
 func versionLess(a, b string) bool {
-	pa := strings.SplitN(a, ".", 2)
-	pb := strings.SplitN(b, ".", 2)
+	pa := strings.Split(a, ".")
+	pb := strings.Split(b, ".")
 
-	amaj, _ := strconv.Atoi(pa[0])
-	bmaj, _ := strconv.Atoi(pb[0])
-	if amaj != bmaj {
-		return amaj < bmaj
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		var av, bv int
+		if i < len(pa) {
+			av, _ = strconv.Atoi(pa[i])
+		}
+		if i < len(pb) {
+			bv, _ = strconv.Atoi(pb[i])
+		}
+		if av != bv {
+			return av < bv
+		}
 	}
-
-	amin, _ := strconv.Atoi(pa[1])
-	bmin, _ := strconv.Atoi(pb[1])
-	return amin < bmin
+	return false
 }

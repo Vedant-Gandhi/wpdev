@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"wpdev/internal/ddev"
+	"wpdev/internal/output"
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
 )
@@ -112,9 +113,9 @@ func toggle(args []string, adding bool) error {
 	}
 
 	if adding {
-		fmt.Printf("✓ %s added to %q\n", service, slug)
+		output.Success("%s added to %q", service, slug)
 	} else {
-		fmt.Printf("✓ %s removed from %q\n", service, slug)
+		output.Success("%s removed from %q", service, slug)
 	}
 	return nil
 }

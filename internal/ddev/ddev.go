@@ -1,6 +1,3 @@
-// Package ddev wraps exec.Cmd calls to the ddev binary, always requiring an
-// explicit working directory so commands can never accidentally run against
-// the caller's cwd (the bug class this rewrite is specifically fixing).
 package ddev
 
 import (
