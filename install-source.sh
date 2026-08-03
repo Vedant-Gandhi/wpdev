@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 #
 # install-source.sh — builds wpdev from source and installs it onto this
-# machine. It needs the codebase.
+# machine.
 #
+# For installing a prebuilt release binary instead (no Go/ddev/docker
+# required locally), use install.sh.
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -85,11 +87,16 @@ else
   echo "⚠ man/wpdev.1 not found, skipping man page install"
 fi
 
-# --- Bash completion ------------------------------------------------------
+# --- Shell completion --------------------------------------------------
 #
-# Best-effort: drop into whichever bash-completion.d directory exists on
-# this system. Non-fatal if none do — the person can still get it
-# manually via `wpdev completion bash`.
+# Best-effort, two tiers per shell:
+#   1. Drop into a system-wide completions directory if one exists (works
+#      for every shell session, no rc-file edit needed).
+#   2. Otherwise, append a `source <(...)` line to the person's own rc
+#      file — idempotent, checked before appending so re-running this
+#      script doesn't duplicate it.
+# Non-fatal either way; worst case they run `wpdev completion bash|zsh`
+# manually.
 
 install_bash_completion() {
   local dest
@@ -100,7 +107,51 @@ install_bash_completion() {
       return
     fi
   done
-  echo "  (bash completion not auto-installed — no bash_completion.d directory found; run 'wpdev completion bash' to get the script)"
+
+  local rc="$HOME/.bashrc"
+  local line='source <(wpdev completion bash)'
+  if [[ -f "$rc" ]] && grep -qF "$line" "$rc" 2>/dev/null; then
+    echo "✓ bash completion already set up in $rc"
+    return
+  fi
+  if [[ -f "$rc" ]]; then
+    {
+      echo ""
+      echo "# added by wpdev install"
+      echo "$line"
+    } >> "$rc"
+    echo "✓ bash completion added to $rc (restart your shell, or run: $line)"
+  else
+    echo "  (bash completion not auto-installed — no bash_completion.d directory and no ~/.bashrc found; run 'wpdev completion bash' manually)"
+  fi
+}
+
+install_zsh_completion() {
+  local dest
+  for dest in /usr/local/share/zsh/site-functions /usr/share/zsh/site-functions /opt/homebrew/share/zsh/site-functions; do
+    if [[ -d "$dest" ]]; then
+      "$BIN_DEST" completion zsh | sudo tee "$dest/_wpdev" >/dev/null
+      echo "✓ zsh completion installed to $dest/_wpdev"
+      return
+    fi
+  done
+
+  local rc="$HOME/.zshrc"
+  local line='source <(wpdev completion zsh)'
+  if [[ -f "$rc" ]] && grep -qF "$line" "$rc" 2>/dev/null; then
+    echo "✓ zsh completion already set up in $rc"
+    return
+  fi
+  if [[ -f "$rc" ]]; then
+    {
+      echo ""
+      echo "# added by wpdev install"
+      echo "$line"
+    } >> "$rc"
+    echo "✓ zsh completion added to $rc (restart your shell, or run: $line)"
+  else
+    echo "  (zsh completion not auto-installed — no zsh site-functions directory and no ~/.zshrc found; run 'wpdev completion zsh' manually)"
+  fi
 }
 
 # --- Runtime dirs (created now so first run doesn't need extra prompts) ---
@@ -115,6 +166,7 @@ hash -r 2>/dev/null || true
 
 if command -v wpdev &>/dev/null; then
   install_bash_completion
+  install_zsh_completion
 
   echo ""
   echo "✓ wpdev installed successfully"

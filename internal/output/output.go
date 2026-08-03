@@ -9,17 +9,24 @@ const (
 	colorRed    = "\033[31m"
 )
 
-// Prints a green colored success text.
+// Success prints a green "Success: ..." line to stdout.
 func Success(format string, args ...interface{}) {
 	fmt.Printf(colorGreen+"Success: "+format+colorReset+"\n", args...)
 }
 
-// Prints a yellow colored warning text.
+// Warn prints a yellow "Warning: ..." line to stdout.
 func Warn(format string, args ...interface{}) {
 	fmt.Printf(colorYellow+"Warning: "+format+colorReset+"\n", args...)
 }
 
-// Prints a red colored error text.
+// Error formats a red "Error: ..." line to stderr.
 func Error(format string, args ...interface{}) string {
 	return fmt.Sprintf(colorRed+"Error: "+format+colorReset, args...)
+}
+
+// Usage prints a multi-line command help block.
+func Usage(lines ...string) {
+	for _, l := range lines {
+		fmt.Println(l)
+	}
 }

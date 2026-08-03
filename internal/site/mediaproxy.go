@@ -16,10 +16,38 @@ var templatesFS embed.FS
 
 const mediaProxyFileName = "media-proxy.php"
 
+func printMediaProxyUsage() {
+	output.Usage(
+		"Usage: wpdev site media-proxy <set|show|remove> <slug> [url]",
+		"",
+		"Subcommands:",
+		"  set <slug> <url>   redirect missing uploads to <url> (must start with http:// or https://)",
+		"  show <slug>        print the currently configured proxy URL, if any",
+		"  remove <slug>      stop proxying, remove the mu-plugin",
+	)
+}
+
+func printMediaProxySetUsage() {
+	output.Usage(
+		"Usage: wpdev site media-proxy set <slug> <url>",
+		"",
+		"Example:",
+		"  wpdev site media-proxy set myblog https://production.example.com",
+	)
+}
+
+func printMediaProxyShowUsage() {
+	output.Usage("Usage: wpdev site media-proxy show <slug>")
+}
+
+func printMediaProxyRemoveUsage() {
+	output.Usage("Usage: wpdev site media-proxy remove <slug>")
+}
+
 // mediaProxyCmd dispatches `wpdev site media-proxy <set|show|remove>`.
 func mediaProxyCmd(args []string) error {
 	if len(args) == 0 {
-		fmt.Println("usage: wpdev site media-proxy <set|show|remove> <slug> [url]")
+		printMediaProxyUsage()
 		return nil
 	}
 	sub, rest := args[0], args[1:]
@@ -31,13 +59,16 @@ func mediaProxyCmd(args []string) error {
 	case "remove":
 		return mediaProxyRemove(rest)
 	default:
-		return fmt.Errorf("unknown media-proxy subcommand %q", sub)
+		printMediaProxyUsage()
+		fmt.Printf("\nUnrecognized subcommand: %s\n", sub)
+		return nil
 	}
 }
 
 func mediaProxySet(args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: wpdev site media-proxy set <slug> <url>")
+		printMediaProxySetUsage()
+		return nil
 	}
 	slug, url := args[0], args[1]
 	if err := validate.Slug(slug); err != nil {
@@ -69,7 +100,8 @@ func mediaProxySet(args []string) error {
 
 func mediaProxyShow(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: wpdev site media-proxy show <slug>")
+		printMediaProxyShowUsage()
+		return nil
 	}
 	slug := args[0]
 	if err := validate.Slug(slug); err != nil {
@@ -90,7 +122,8 @@ func mediaProxyShow(args []string) error {
 
 func mediaProxyRemove(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: wpdev site media-proxy remove <slug>")
+		printMediaProxyRemoveUsage()
+		return nil
 	}
 	slug := args[0]
 	if err := validate.Slug(slug); err != nil {
@@ -123,14 +156,7 @@ func validateMediaProxyURL(url string) error {
 	return nil
 }
 
-// writeMediaProxyPlugin drops a small mu-plugin into the site that
-// 302-redirects any request under /wp-content/uploads/ that 404s locally
-// to the same path on the remote (typically production) domain — nothing
-// is fetched, streamed, or written to disk by this site. A real local
-// upload is never touched by this — it already exists on disk, so the
-// file_exists() check short-circuits before any redirect happens. Works
-// identically under nginx-fpm and apache-fpm since it's pure PHP, no
-// webserver config needed.
+// Drops a small MU plugin to the site.
 func writeMediaProxyPlugin(dir, proxyURL string) error {
 	muDir := filepath.Join(dir, "wp-content", "mu-plugins")
 	if err := os.MkdirAll(muDir, 0o755); err != nil {

@@ -119,8 +119,7 @@ func latestNPerMajor(versions []string, counts []int) []string {
 	return result
 }
 
-// WordPress returns the 6 most recent versions from WordPress.org's
-// stable-check API, latest first.
+// Return the 6 most latest split in a ratio of 3 latest and 2 previous.
 func WordPress() ([]string, error) {
 	if cached, ok := readCache("wp.txt", 24*time.Hour); ok {
 		return cached, nil
@@ -184,8 +183,7 @@ func Webserver() []string {
 	return []string{"nginx-fpm", "apache-fpm"}
 }
 
-// ClearCache removes the cached php.txt/wp.txt files so the next call to
-// PHP() or WordPress() re-fetches from the network.
+// ClearCache removes the cached data.
 func ClearCache() error {
 	dir := cacheDir()
 	entries, err := os.ReadDir(dir)
@@ -212,7 +210,7 @@ func ClearCache() error {
 // Run handles the `wpdev versions` command.
 func Run(args []string) error {
 	if len(args) == 0 {
-		fmt.Println("usage: wpdev versions <list|clear-cache>")
+		printVersionsUsage()
 		return nil
 	}
 
@@ -226,8 +224,20 @@ func Run(args []string) error {
 		output.Success("versions cache cleared")
 		return nil
 	default:
-		return fmt.Errorf("unknown versions subcommand %q", args[0])
+		printVersionsUsage()
+		fmt.Printf("\nUnrecognized subcommand: %s\n", args[0])
+		return nil
 	}
+}
+
+func printVersionsUsage() {
+	output.Usage(
+		"Usage: wpdev versions <list|clear-cache>",
+		"",
+		"Subcommands:",
+		"  list          show available PHP/WordPress/DB/webserver options",
+		"  clear-cache   wipe the cached PHP/WordPress version lists so the next 'list' re-fetches",
+	)
 }
 
 func list() error {
@@ -246,9 +256,7 @@ func list() error {
 	return nil
 }
 
-// versionLess compares two "MAJOR.MINOR"-style version strings numerically
-// across an arbitrary number of dot-separated segments, e.g. "8.10" sorts
-// after "8.9", and "6.4.3" compares correctly against "6.4".
+// versionLess compares two "MAJOR.MINOR"-style version strings numerically.
 func versionLess(a, b string) bool {
 	pa := strings.Split(a, ".")
 	pb := strings.Split(b, ".")

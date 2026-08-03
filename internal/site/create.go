@@ -13,6 +13,34 @@ import (
 	"wpdev/internal/versions"
 )
 
+func printCreateUsage() {
+	output.Usage(
+		"Usage: wpdev site create <slug> [flags]",
+		"",
+		"Any flag left out is prompted for interactively, in this order:",
+		"  title -> php -> wp -> db -> webserver -> elasticsearch -> redis -> phpmyadmin -> xdebug -> media-proxy",
+		"",
+		"Flags:",
+		"  --title <text>                  Site title",
+		"  --php <version>                 PHP version",
+		"  --wp <version>                  WordPress version",
+		"  --db <type:version>             e.g. mysql:8.0, mariadb:10.11",
+		"  --webserver <nginx-fpm|apache-fpm>",
+		"  --admin-user <name>             default: admin",
+		"  --admin-email <email>           default: admin@<slug>.ddev.site",
+		"  --admin-password <pass>         default: randomly generated",
+		"  --media-proxy <url>             production domain to fall back to for missing uploads",
+		"  --elasticsearch / --no-elasticsearch    default: no",
+		"  --redis / --no-redis                    default: no",
+		"  --phpmyadmin / --no-phpmyadmin           default: yes",
+		"  --xdebug / --no-xdebug                   default: yes",
+		"  -y, --yes                       skip all prompts, use defaults for anything not passed as a flag",
+		"",
+		"Example:",
+		"  wpdev site create myblog --php 8.3 --wp 6.7 --redis -y",
+	)
+}
+
 func create(args []string) error {
 	var slug, php, wp, db, webserver, title, adminUser, adminEmail, adminPass, mediaProxy string
 	var yes bool
@@ -62,7 +90,9 @@ func create(args []string) error {
 			if !strings.HasPrefix(args[i], "-") {
 				slug = args[i]
 			} else {
-				return fmt.Errorf("unknown flag %q", args[i])
+				printCreateUsage()
+				fmt.Printf("\nUnrecognized flag: %s\n", args[i])
+				return nil
 			}
 		}
 		if err != nil {
@@ -72,7 +102,8 @@ func create(args []string) error {
 	}
 
 	if slug == "" {
-		return fmt.Errorf("usage: wpdev site create <slug> [flags]")
+		printCreateUsage()
+		return nil
 	}
 	if err := validate.Slug(slug); err != nil {
 		return err

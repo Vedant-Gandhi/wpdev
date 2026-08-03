@@ -17,6 +17,15 @@ const (
 	manDest = "/usr/local/share/man/man1/wpdev.1"
 )
 
+func printUninstallUsage() {
+	output.Usage(
+		"Usage: wpdev uninstall [--purge]",
+		"",
+		"Flags:",
+		"  --purge   also delete ~/wpdev-sites and ~/.wpdev (your actual sites!)",
+	)
+}
+
 // Run handles `wpdev uninstall [--purge]`.
 func Run(args []string) error {
 	purge := false
@@ -25,11 +34,12 @@ func Run(args []string) error {
 		case "--purge":
 			purge = true
 		case "-h", "--help":
-			fmt.Println("usage: wpdev uninstall [--purge]")
-			fmt.Println("  --purge   also delete ~/wpdev-sites and ~/.wpdev (your actual sites!)")
+			printUninstallUsage()
 			return nil
 		default:
-			return fmt.Errorf("unknown flag %q", a)
+			printUninstallUsage()
+			fmt.Printf("\nUnrecognized flag: %s\n", a)
+			return nil
 		}
 	}
 
@@ -127,10 +137,7 @@ func purgeSiteData(home string) {
 	}
 }
 
-// sudoRun shells out to `sudo <args...>`. When interactive is true,
-// stdin/stdout/stderr are wired to the terminal so a sudo password prompt
-// (and any output) is visible; when false, output is discarded, matching
-// uninstall.sh's `&>/dev/null` on the mandb/makewhatis best-effort calls.
+// sudoRun shells out to `sudo <args...>`.
 func sudoRun(interactive bool, args ...string) error {
 	cmd := exec.Command("sudo", args...)
 	if interactive {

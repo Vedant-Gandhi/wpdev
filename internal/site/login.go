@@ -9,12 +9,25 @@ import (
 	"wpdev/internal/validate"
 )
 
-// login generates a one-time magic login URL (no password needed) using
-// the wp-cli/login-command package — the same trick VIP CLI's login
-// shortcut relies on. The package is installed on first use per-project.
+func printLoginUsage() {
+	output.Usage(
+		"Usage: wpdev site login <slug> [--user <username>]",
+		"",
+		"Generates a one-time, passwordless login link for the site.",
+		"",
+		"Flags:",
+		"  --user <username>   which WP user to log in as (default: the site's saved admin user)",
+		"",
+		"Example:",
+		"  wpdev site login myblog --user editor",
+	)
+}
+
+// Generates a one time autologin url for the site.
 func login(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: wpdev site login <slug> [--user <username>]")
+		printLoginUsage()
+		return nil
 	}
 	var slug, user string
 	i := 0

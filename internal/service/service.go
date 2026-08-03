@@ -39,10 +39,20 @@ func requireProject(slug string) (string, error) {
 	return dir, nil
 }
 
+func printServiceUsage() {
+	output.Usage(
+		"Usage: wpdev service <add|remove> <slug> [--service redis|elasticsearch]",
+		"",
+		"Subcommands:",
+		"  add <slug> [--service redis|elasticsearch]      add an add-on service (prompted if --service omitted)",
+		"  remove <slug> [--service redis|elasticsearch]   remove an add-on service (prompted if --service omitted)",
+	)
+}
+
 // Run dispatches `wpdev service <subcommand>`.
 func Run(args []string) error {
 	if len(args) == 0 {
-		fmt.Println("usage: wpdev service <add|remove> <slug> [--service redis|elasticsearch]")
+		printServiceUsage()
 		return nil
 	}
 	sub, rest := args[0], args[1:]
@@ -52,7 +62,9 @@ func Run(args []string) error {
 	case "remove":
 		return toggle(rest, false)
 	default:
-		return fmt.Errorf("unknown service subcommand %q", sub)
+		printServiceUsage()
+		fmt.Printf("\nUnrecognized subcommand: %s\n", sub)
+		return nil
 	}
 }
 
@@ -63,7 +75,9 @@ func toggle(args []string, adding bool) error {
 		switch args[i] {
 		case "--service":
 			if i+1 >= len(args) {
-				return fmt.Errorf("flag %q requires a value", args[i])
+				printServiceUsage()
+				fmt.Printf("\n--service requires a value\n")
+				return nil
 			}
 			i++
 			service = args[i]
@@ -73,11 +87,8 @@ func toggle(args []string, adding bool) error {
 		i++
 	}
 	if slug == "" {
-		action := "add"
-		if !adding {
-			action = "remove"
-		}
-		return fmt.Errorf("usage: wpdev service %s <slug> [--service redis|elasticsearch]", action)
+		printServiceUsage()
+		return nil
 	}
 	if err := validate.Slug(slug); err != nil {
 		return err

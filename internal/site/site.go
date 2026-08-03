@@ -1,3 +1,5 @@
+// Package site implements `wpdev site <subcommand>` — creating, listing,
+// and managing individual WordPress/DDEV projects.
 package site
 
 import (
@@ -11,8 +13,7 @@ import (
 	"wpdev/internal/output"
 )
 
-// meta is what we persist per-site so `site list` can show credentials
-// and service URLs again later without re-deriving anything.
+// The metadata for each site.
 type meta struct {
 	Slug          string    `json:"slug"`
 	Title         string    `json:"title"`
@@ -74,7 +75,7 @@ func loadMeta(dir string) (*meta, error) {
 // Run dispatches `wpdev site <subcommand>`.
 func Run(args []string) error {
 	if len(args) == 0 {
-		fmt.Println("usage: wpdev site <create|list|start|stop|delete|ssh|exec|wp|login|db|media-proxy> ...")
+		printSiteUsage()
 		return nil
 	}
 	sub, rest := args[0], args[1:]
@@ -102,8 +103,31 @@ func Run(args []string) error {
 	case "media-proxy":
 		return mediaProxyCmd(rest)
 	default:
-		return fmt.Errorf("unknown site subcommand %q", sub)
+		printSiteUsage()
+		fmt.Printf("\nUnrecognized subcommand: %s\n", sub)
+		return nil
 	}
+}
+
+func printSiteUsage() {
+	output.Usage(
+		"Usage: wpdev site <subcommand> ...",
+		"",
+		"Subcommands:",
+		"  create <slug> [flags]              create a new WordPress site",
+		"  list                                list all sites",
+		"  start <slug>                        start a stopped site",
+		"  stop <slug>                         stop a running site",
+		"  delete <slug> [--force]             delete a site and its database",
+		"  ssh <slug>                          shell into the site's container",
+		"  exec <slug> -- <command...>         run one command in the container",
+		"  wp <slug> -- <wp-cli args...>       run wp-cli against the site",
+		"  login <slug> [--user <name>]        generate a one-time login link",
+		"  db import|export <slug> ...         import or export the database",
+		"  media-proxy set|show|remove <slug>  manage the missing-uploads proxy",
+		"",
+		"Run any subcommand with no arguments to see its specific usage.",
+	)
 }
 
 // printSiteInfo prints the site URL, mailpit/phpMyAdmin URLs, and admin

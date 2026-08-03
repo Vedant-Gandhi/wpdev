@@ -60,7 +60,8 @@ func list() error {
 
 func startStop(args []string, action string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: wpdev site %s <slug>", action)
+		output.Usage(fmt.Sprintf("Usage: wpdev site %s <slug>", action))
+		return nil
 	}
 	slug := args[0]
 	if err := validate.Slug(slug); err != nil {
@@ -85,7 +86,13 @@ func del(args []string) error {
 		}
 	}
 	if slug == "" {
-		return fmt.Errorf("usage: wpdev site delete <slug> [--force]")
+		output.Usage(
+			"Usage: wpdev site delete <slug> [--force]",
+			"",
+			"Flags:",
+			"  --force, -f   skip the confirmation prompt",
+		)
+		return nil
 	}
 	if err := validate.Slug(slug); err != nil {
 		return err
@@ -110,7 +117,8 @@ func del(args []string) error {
 
 func sshInto(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: wpdev site ssh <slug>")
+		output.Usage("Usage: wpdev site ssh <slug>")
+		return nil
 	}
 	slug := args[0]
 	if err := validate.Slug(slug); err != nil {
@@ -123,9 +131,19 @@ func sshInto(args []string) error {
 	return ddev.Run(dir, "ssh")
 }
 
+func printExecUsage() {
+	output.Usage(
+		"Usage: wpdev site exec <slug> -- <command...>",
+		"",
+		"Example:",
+		"  wpdev site exec myblog -- ls -la",
+	)
+}
+
 func execIn(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: wpdev site exec <slug> -- <command...>")
+		printExecUsage()
+		return nil
 	}
 	slug := args[0]
 	rest := args[1:]
@@ -133,7 +151,8 @@ func execIn(args []string) error {
 		rest = rest[1:]
 	}
 	if len(rest) == 0 {
-		return fmt.Errorf("usage: wpdev site exec <slug> -- <command...>")
+		printExecUsage()
+		return nil
 	}
 	if err := validate.Slug(slug); err != nil {
 		return err
@@ -147,7 +166,13 @@ func execIn(args []string) error {
 
 func wpCli(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: wpdev site wp <slug> -- <wp-cli args...>")
+		output.Usage(
+			"Usage: wpdev site wp <slug> -- <wp-cli args...>",
+			"",
+			"Example:",
+			"  wpdev site wp myblog -- plugin list",
+		)
+		return nil
 	}
 	slug := args[0]
 	rest := args[1:]

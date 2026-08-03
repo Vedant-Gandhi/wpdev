@@ -14,10 +14,43 @@ import (
 	"wpdev/internal/validate"
 )
 
+func printDbUsage() {
+	output.Usage(
+		"Usage: wpdev site db <import|export> <slug> ...",
+		"",
+		"Subcommands:",
+		"  import <slug> <path-or-url> [--search-replace old,new]",
+		"  export <slug> [output-path]",
+	)
+}
+
+func printDbImportUsage() {
+	output.Usage(
+		"Usage: wpdev site db import <slug> <path-or-url> [--search-replace old,new]",
+		"",
+		"<path-or-url> can be a local file path or an http(s):// URL (downloaded automatically).",
+		"",
+		"Flags:",
+		"  --search-replace <old,new>   run wp search-replace --all-tables --precise right after import",
+		"                                (both sides required, comma-separated)",
+		"",
+		"Example:",
+		"  wpdev site db import myblog ./backup.sql.gz --search-replace old.com,myblog.ddev.site",
+	)
+}
+
+func printDbExportUsage() {
+	output.Usage(
+		"Usage: wpdev site db export <slug> [output-path]",
+		"",
+		"Defaults to <slug>-<timestamp>.sql.gz in the current directory if no output-path is given.",
+	)
+}
+
 // dbCmd dispatches `wpdev site db <import|export>`.
 func dbCmd(args []string) error {
 	if len(args) == 0 {
-		fmt.Println("usage: wpdev site db <import|export> <slug> ...")
+		printDbUsage()
 		return nil
 	}
 	sub, rest := args[0], args[1:]
@@ -27,14 +60,13 @@ func dbCmd(args []string) error {
 	case "export":
 		return dbExport(rest)
 	default:
-		return fmt.Errorf("unknown db subcommand %q", sub)
+		printDbUsage()
+		fmt.Printf("\nUnrecognized subcommand: %s\n", sub)
+		return nil
 	}
 }
 
-// dbImport imports a database dump into a site. The source can be a local
-// file path or an http(s) URL — URLs are downloaded to a temp file first.
-// If --search-replace old,new is given, a wp search-replace is run across
-// all tables immediately after the import.
+//Imports a DB dump from a file.
 func dbImport(args []string) error {
 	var slug, source, searchReplace string
 	i := 0
@@ -54,13 +86,16 @@ func dbImport(args []string) error {
 					source = args[i]
 				}
 			} else {
-				return fmt.Errorf("unknown flag %q", args[i])
+				printDbImportUsage()
+				fmt.Printf("\nUnrecognized flag: %s\n", args[i])
+				return nil
 			}
 		}
 		i++
 	}
 	if slug == "" || source == "" {
-		return fmt.Errorf("usage: wpdev site db import <slug> <path-or-url> [--search-replace old,new]")
+		printDbImportUsage()
+		return nil
 	}
 	if err := validate.Slug(slug); err != nil {
 		return err
@@ -112,8 +147,7 @@ func dbImport(args []string) error {
 	return nil
 }
 
-// downloadToTemp fetches a URL to a temp file, preserving the source's
-// extension (.sql, .sql.gz, .tar.gz, ...) so ddev can detect the format.
+// Fetch a dump from URL.
 func downloadToTemp(url string) (string, error) {
 	client := &http.Client{Timeout: 5 * time.Minute}
 	resp, err := client.Get(url)
@@ -152,7 +186,8 @@ func downloadToTemp(url string) (string, error) {
 // <slug>-<timestamp>.sql.gz in the current directory if no path is given.
 func dbExport(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: wpdev site db export <slug> [output-path]")
+		printDbExportUsage()
+		return nil
 	}
 	slug := args[0]
 	if err := validate.Slug(slug); err != nil {

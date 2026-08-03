@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 #
 # install.sh — downloads a prebuilt wpdev binary from GitHub Releases and
-# installs it onto this machine
+# installs it onto this machine. No Go, ddev, or Docker required locally
+# just to install the CLI itself.
 #
 # Safe to re-run (idempotent).
 
 set -euo pipefail
 IFS=$'\n\t'
 
-
+# TODO: replace with your actual GitHub owner/repo — must match
+# .goreleaser.yaml's release.github settings.
 readonly GH_REPO="Vedant-Gandhi/wpdev"
 
 readonly BIN_NAME="wpdev"
@@ -26,7 +28,7 @@ require_cmd() {
   command -v "$1" &>/dev/null || die "required command '$1' not found — please install it first"
 }
 
-# Arg parsing
+# --- Arg parsing ---------------------------------------------------------
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -54,7 +56,7 @@ fi
 require_cmd curl
 require_cmd tar
 
-# Detect the platform
+# --- Platform detection ---------------------------------------------------
 
 detect_platform() {
   local os arch
@@ -73,7 +75,7 @@ detect_platform() {
 
 read -r os arch < <(detect_platform)
 
-# Get Version
+# --- Resolve version -------------------------------------------------------
 
 tag="$VERSION"
 if [[ -z "$tag" ]]; then
@@ -82,19 +84,26 @@ if [[ -z "$tag" ]]; then
   [[ -n "$tag" ]] || die "could not determine latest release tag from $api_url"
 fi
 
-# Gooooooooooo
+# --- Download ---------------------------------------------------------
 
 asset="wpdev_${os}_${arch}.tar.gz"
 url="https://github.com/${GH_REPO}/releases/download/${tag}/${asset}"
 
 echo "Downloading wpdev ${tag} (${os}/${arch}) ..."
 
+# Not `local` — the EXIT trap below fires after the script's flow reaches
+# this point and keeps running, so this needs to stay in scope through to
+# actual script exit (a `local` inside a function would go out of scope
+# the moment that function returned, causing an "unbound variable" error
+# under `set -u` when the trap finally fires).
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
 curl -fsSL "$url" -o "$tmp_dir/$asset" \
   || die "download failed — no release asset found at $url (check --version, or that $GH_REPO has published releases)"
 
+# Verify against checksums.txt if the release publishes one — skips
+# quietly if it's not there rather than failing the whole install.
 checksums_url="https://github.com/${GH_REPO}/releases/download/${tag}/checksums.txt"
 if curl -fsSL "$checksums_url" -o "$tmp_dir/checksums.txt" 2>/dev/null; then
   if command -v sha256sum &>/dev/null; then
@@ -111,13 +120,13 @@ fi
 tar -xzf "$tmp_dir/$asset" -C "$tmp_dir"
 [[ -x "$tmp_dir/$BIN_NAME" ]] || die "downloaded archive did not contain an executable '$BIN_NAME'"
 
-# Install the binary
+# --- Install binary -----------------------------------------------------
 
 sudo mkdir -p "$(dirname "$BIN_DEST")"
 sudo cp "$tmp_dir/$BIN_NAME" "$BIN_DEST"
 sudo chmod 755 "$BIN_DEST"
 
-# Setup helper and man pages
+# --- Man page ---------------------------------------------------------
 
 if [[ -f "$tmp_dir/man/wpdev.1" ]]; then
   sudo mkdir -p "$MAN_DIR"
@@ -128,6 +137,17 @@ else
   echo "⚠ man page not found in release archive, skipping"
 fi
 
+# --- Shell completion --------------------------------------------------
+#
+# Best-effort, two tiers per shell:
+#   1. Drop into a system-wide completions directory if one exists (works
+#      for every shell session, no rc-file edit needed).
+#   2. Otherwise, append a `source <(...)` line to the person's own rc
+#      file — idempotent, checked before appending so re-running this
+#      script doesn't duplicate it.
+# Non-fatal either way; worst case they run `wpdev completion bash|zsh`
+# manually.
+
 install_bash_completion() {
   local dest
   for dest in /etc/bash_completion.d /usr/local/etc/bash_completion.d; do
@@ -137,21 +157,66 @@ install_bash_completion() {
       return
     fi
   done
-  echo "  (bash completion not auto-installed — no bash_completion.d directory found; run 'wpdev completion bash' to get the script)"
+
+  local rc="$HOME/.bashrc"
+  local line='source <(wpdev completion bash)'
+  if [[ -f "$rc" ]] && grep -qF "$line" "$rc" 2>/dev/null; then
+    echo "✓ bash completion already set up in $rc"
+    return
+  fi
+  if [[ -f "$rc" ]]; then
+    {
+      echo ""
+      echo "# added by wpdev install"
+      echo "$line"
+    } >> "$rc"
+    echo "✓ bash completion added to $rc (restart your shell, or run: $line)"
+  else
+    echo "  (bash completion not auto-installed — no bash_completion.d directory and no ~/.bashrc found; run 'wpdev completion bash' manually)"
+  fi
 }
 
-# Setup runtime dirs
+install_zsh_completion() {
+  local dest
+  for dest in /usr/local/share/zsh/site-functions /usr/share/zsh/site-functions /opt/homebrew/share/zsh/site-functions; do
+    if [[ -d "$dest" ]]; then
+      "$BIN_DEST" completion zsh | sudo tee "$dest/_wpdev" >/dev/null
+      echo "✓ zsh completion installed to $dest/_wpdev"
+      return
+    fi
+  done
+
+  local rc="$HOME/.zshrc"
+  local line='source <(wpdev completion zsh)'
+  if [[ -f "$rc" ]] && grep -qF "$line" "$rc" 2>/dev/null; then
+    echo "✓ zsh completion already set up in $rc"
+    return
+  fi
+  if [[ -f "$rc" ]]; then
+    {
+      echo ""
+      echo "# added by wpdev install"
+      echo "$line"
+    } >> "$rc"
+    echo "✓ zsh completion added to $rc (restart your shell, or run: $line)"
+  else
+    echo "  (zsh completion not auto-installed — no zsh site-functions directory and no ~/.zshrc found; run 'wpdev completion zsh' manually)"
+  fi
+}
+
+# --- Runtime dirs (created now so first run doesn't need extra prompts) ---
 
 mkdir -p "$HOME/wpdev-sites"
 umask 077
 mkdir -p "$HOME/.wpdev/cache"
 
-# Validate everything
+# --- Verify -------------------------------------------------------------
 
 hash -r 2>/dev/null || true
 
 if command -v wpdev &>/dev/null; then
   install_bash_completion
+  install_zsh_completion
 
   echo ""
   echo "✓ wpdev ${tag} installed successfully"
