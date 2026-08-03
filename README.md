@@ -1,11 +1,11 @@
 # wpdev
 
-A small CLI that wraps `ddev` so general WordPress dev feels like using VIP CLI, minus the "only works if you're on VIP" part.
+A small CLI that wraps `ddev` so general WordPress dev feels like using VIP CLI, minus the "it only works if you're  working on VIP project" part.
 
 ## Why the need
 
-- LocalWP has a nice UI but it's UI-only — nothing to script, nothing you can put in version control.
-- VIP CLI is the opposite: great scriptable interface, but it only makes sense on VIP projects. This tool tries to grab the good half of both — VIP CLI's ergonomics, running on plain DDEV underneath, so it works for any WordPress project.
+- I primarily used LocalWP and love the flexibility but it is UI only. There is no CLI for it.
+- VIP CLI is the opposite: great scriptable interface, but it only makes sense on VIP projects. It has great ergonomics, utlities and it works like a charm out of the box.
 
 ## Why not just use ddev or Lando
 Personally I find it a big hassle and juggle to setup ddev and lando. Moreover it does not have that feel of the VIP CLI. I wanted something that I can just get out of the box and have a very good CLI interface to manage my WordPress sites easily.
@@ -68,11 +68,11 @@ wpdev site db export <slug> [output-path]
 -y / --yes                             (skip all prompts, use defaults)
 ```
 
-Skip any flag and it'll ask you interactively, in this order: title → PHP → WordPress → database → webserver → Elasticsearch → Redis → phpMyAdmin → XDebug. Throw `-y` on `create` if you want it to stop asking questions and use sane defaults.
+Skip any flag and it'll ask you interactively, in this order: title → PHP → WordPress → database → webserver → Elasticsearch → Redis → phpMyAdmin → XDebug. Add `-y` on `create` if you want it to stop asking questions and use sane defaults.
 
-`site create` and `site list` both print the site URL, wp-admin URL, admin credentials, and — when enabled — the phpMyAdmin, Redis, and Elasticsearch URLs for that site.
+`site create` and `site list` both print the site URL, wp-admin URL, admin credentials, and when enabled: phpMyAdmin, Redis, and Elasticsearch URLs for that site.
 
-`site login` generates a one-time, passwordless login link (installs `wp-cli/login-command` on first use per project) — the same trick as VIP CLI's login shortcut.
+`site login` generates a one-time, passwordless login link (installs `wp-cli/login-command` on first use per project).
 
 `site db import` accepts either a local file path or an `http(s)://` URL (downloaded automatically). `--search-replace old,new` runs a `wp search-replace --all-tables --precise` right after import — both the search value and the replace value are required, comma-separated.
 

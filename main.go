@@ -9,6 +9,7 @@ import (
 	"wpdev/internal/preflight"
 	"wpdev/internal/service"
 	"wpdev/internal/site"
+	"wpdev/internal/uninstall"
 	"wpdev/internal/versions"
 )
 
@@ -26,6 +27,7 @@ var commands = []command{
 	{"service", "Manage add-on services (redis, elasticsearch)", service.Run},
 	{"versions", "Show available PHP/WordPress/DB versions (list, clear-cache)", versions.Run},
 	{"completion", "Generate a shell completion script (bash, zsh)", completion.Run},
+	{"uninstall", "Uninstall wpdev (use --purge to also remove everything including sites and cache data)", uninstall.Run},
 }
 
 func usage() {
