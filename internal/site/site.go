@@ -9,11 +9,34 @@ import (
 	"path/filepath"
 	"time"
 
-	"wpdev/internal/ddev"
+	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
 )
 
-// The metadata for each site.
+// Environment is what this package needs from whatever dev-tooling backend
+// is actually running the project. Declared here, by the caller, per Go
+// convention — not by the package that implements it (ddevengine). Only
+// ddev is implemented today; a second implementation just needs to satisfy
+// this same shape, no changes required here.
+type Environment interface {
+	Configure(dir string, opts ddev.ConfigureOptions) error
+	Start(dir string) error
+	Stop(dir string) error
+	Delete(dir string) error
+	Restart(dir string) error
+	SSH(dir string) error
+	Exec(dir string, args []string) error
+	WP(dir string, args []string) error
+	WPOutput(dir string, args []string) (string, error)
+	ImportDB(dir, src string) error
+	ExportDB(dir, dest string) error
+	AddOn(dir, name string) error
+	RemoveAddOn(dir, name string) error
+	Describe(dir string) (string, error)
+}
+
+// meta is what we persist per-site so `site list` can show credentials
+// and service URLs again later without re-deriving anything.
 type meta struct {
 	Slug          string    `json:"slug"`
 	Title         string    `json:"title"`
@@ -72,8 +95,10 @@ func loadMeta(dir string) (*meta, error) {
 	return &m, nil
 }
 
-// Run dispatches `wpdev site <subcommand>`.
-func Run(args []string) error {
+// Run dispatches `wpdev site <subcommand>`. env is supplied by the
+// caller (main), which owns constructing the concrete implementation —
+// this package only ever touches it through the Environment interface.
+func Run(args []string, env Environment) error {
 	if len(args) == 0 {
 		printSiteUsage()
 		return nil
@@ -81,25 +106,25 @@ func Run(args []string) error {
 	sub, rest := args[0], args[1:]
 	switch sub {
 	case "create":
-		return create(rest)
+		return create(rest, env)
 	case "list":
-		return list()
+		return list(env)
 	case "start":
-		return startStop(rest, "start")
+		return startStop(rest, "start", env)
 	case "stop":
-		return startStop(rest, "stop")
+		return startStop(rest, "stop", env)
 	case "delete":
-		return del(rest)
+		return del(rest, env)
 	case "ssh":
-		return sshInto(rest)
+		return sshInto(rest, env)
 	case "exec":
-		return execIn(rest)
+		return execIn(rest, env)
 	case "wp":
-		return wpCli(rest)
+		return wpCli(rest, env)
 	case "login":
-		return login(rest)
+		return login(rest, env)
 	case "db":
-		return dbCmd(rest)
+		return dbCmd(rest, env)
 	case "media-proxy":
 		return mediaProxyCmd(rest)
 	default:
@@ -132,7 +157,7 @@ func printSiteUsage() {
 
 // printSiteInfo prints the site URL, mailpit/phpMyAdmin URLs, and admin
 // credentials right after creation, and is reused by `site list` per-site.
-func printSiteInfo(dir string, m meta) {
+func printSiteInfo(dir string, m meta, env Environment) {
 	fmt.Println()
 	output.Success("site %q ready", m.Slug)
 	fmt.Printf("  Directory:   %s\n", dir)
@@ -141,7 +166,7 @@ func printSiteInfo(dir string, m meta) {
 	fmt.Printf("  Login:       %s / %s\n", m.AdminUser, m.AdminPassword)
 	fmt.Printf("  Email:       %s\n", m.AdminEmail)
 
-	if out, err := ddev.Output(dir, "describe", "-j"); err == nil {
+	if out, err := env.Describe(dir); err == nil {
 		var parsed struct {
 			Raw struct {
 				MailpitURL    string `json:"mailpit_url"`
