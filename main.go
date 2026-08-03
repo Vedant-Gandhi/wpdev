@@ -52,7 +52,7 @@ func main() {
 
 	env := ddev.New()
 
-	if err := preflight.CheckDDEV(); err != nil {
+	if err := preflight.CheckSuitableEnv(); err != nil {
 		fmt.Fprintln(os.Stderr, output.Error("%v", err))
 		os.Exit(1)
 	}
