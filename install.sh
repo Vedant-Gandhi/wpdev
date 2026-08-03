@@ -1,33 +1,21 @@
 #!/usr/bin/env bash
 #
-# install.sh — builds or downloads and installs wpdev onto this machine.
-#
-# Two modes, auto-detected:
-#   1. Source mode  — run from a cloned repo with Go installed: builds a
-#      static binary with `go build`, same as before.
-#   2. Release mode — run standalone (e.g. curl-piped, no go.mod next to
-#      this script, or Go unavailable): downloads the matching prebuilt
-#      binary from the latest GitHub Release instead.
-#
-# Force a mode explicitly with --source or --release. Pin a version in
-# release mode with --version vX.Y.Z (defaults to latest).
+# install.sh — downloads a prebuilt wpdev binary from GitHub Releases and
+# installs it onto this machine
 #
 # Safe to re-run (idempotent).
 
 set -euo pipefail
 IFS=$'\n\t'
 
-# TODO: replace with your actual GitHub owner/repo — must match
-# .goreleaser.yaml's release.github settings.
-readonly GH_REPO="YOUR_GH_USER/wpdev"
 
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly GH_REPO="Vedant-Gandhi/wpdev"
+
 readonly BIN_NAME="wpdev"
 readonly BIN_DEST="/usr/local/bin/${BIN_NAME}"
 readonly MAN_DIR="/usr/local/share/man/man1"
 
-MODE=""       # "source" | "release", set by --source/--release or auto-detected
-VERSION=""    # release tag to install in release mode; empty = latest
+VERSION="" # release tag to install; empty = latest
 
 die() {
   echo "✗ $*" >&2
@@ -38,18 +26,10 @@ require_cmd() {
   command -v "$1" &>/dev/null || die "required command '$1' not found — please install it first"
 }
 
-# --- Arg parsing ---------------------------------------------------------
+# Arg parsing
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --source)
-      MODE="source"
-      shift
-      ;;
-    --release)
-      MODE="release"
-      shift
-      ;;
     --version)
       shift
       [[ $# -gt 0 ]] || die "--version requires a value, e.g. --version v1.2.3"
@@ -57,7 +37,8 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      echo "usage: install.sh [--source|--release] [--version vX.Y.Z]"
+      echo "usage: install.sh [--version vX.Y.Z]"
+      echo "Downloads and installs a prebuilt wpdev release (defaults to latest)."
       exit 0
       ;;
     *)
@@ -70,19 +51,10 @@ if [[ $EUID -eq 0 ]]; then
   die "don't run install.sh directly as root — it will use sudo itself where needed"
 fi
 
-# --- Mode auto-detection ---------------------------------------------------
+require_cmd curl
+require_cmd tar
 
-if [[ -z "$MODE" ]]; then
-  if [[ -f "$SCRIPT_DIR/go.mod" && -f "$SCRIPT_DIR/main.go" ]] && command -v go &>/dev/null; then
-    MODE="source"
-  else
-    MODE="release"
-  fi
-fi
-
-echo "Install mode: $MODE"
-
-# --- Platform detection (used by release mode) ----------------------------
+# Detect the platform
 
 detect_platform() {
   local os arch
@@ -99,111 +71,63 @@ detect_platform() {
   echo "${os} ${arch}"
 }
 
-# --- Build from source -----------------------------------------------------
+read -r os arch < <(detect_platform)
 
-build_from_source() {
-  [[ -f "$SCRIPT_DIR/go.mod" ]] || die "go.mod not found in $SCRIPT_DIR — run this from the project root, or use --release"
-  [[ -f "$SCRIPT_DIR/main.go" ]] || die "main.go not found in $SCRIPT_DIR — run this from the project root, or use --release"
-  require_cmd go
-  require_cmd ddev
-  require_cmd docker
+# Get Version
 
-  echo "Building wpdev from $SCRIPT_DIR ..."
-  cd "$SCRIPT_DIR"
+tag="$VERSION"
+if [[ -z "$tag" ]]; then
+  api_url="https://api.github.com/repos/${GH_REPO}/releases/latest"
+  tag="$(curl -fsSL "$api_url" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/')"
+  [[ -n "$tag" ]] || die "could not determine latest release tag from $api_url"
+fi
 
-  local build_dir
-  build_dir="$(mktemp -d)"
-  trap 'rm -rf "$build_dir"' EXIT
+# Gooooooooooo
 
-  go build -o "$build_dir/$BIN_NAME" .
-  [[ -x "$build_dir/$BIN_NAME" ]] || die "build did not produce an executable"
-  echo "✓ build succeeded"
+asset="wpdev_${os}_${arch}.tar.gz"
+url="https://github.com/${GH_REPO}/releases/download/${tag}/${asset}"
 
-  install_binary "$build_dir/$BIN_NAME"
+echo "Downloading wpdev ${tag} (${os}/${arch}) ..."
 
-  if [[ -f "$SCRIPT_DIR/man/wpdev.1" ]]; then
-    install_man "$SCRIPT_DIR/man/wpdev.1"
-  else
-    echo "⚠ man/wpdev.1 not found, skipping man page install"
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+
+curl -fsSL "$url" -o "$tmp_dir/$asset" \
+  || die "download failed — no release asset found at $url (check --version, or that $GH_REPO has published releases)"
+
+checksums_url="https://github.com/${GH_REPO}/releases/download/${tag}/checksums.txt"
+if curl -fsSL "$checksums_url" -o "$tmp_dir/checksums.txt" 2>/dev/null; then
+  if command -v sha256sum &>/dev/null; then
+    (cd "$tmp_dir" && grep " ${asset}\$" checksums.txt | sha256sum -c -) \
+      || die "checksum verification failed for $asset — aborting"
+    echo "✓ checksum verified"
+  elif command -v shasum &>/dev/null; then
+    (cd "$tmp_dir" && grep " ${asset}\$" checksums.txt | shasum -a 256 -c -) \
+      || die "checksum verification failed for $asset — aborting"
+    echo "✓ checksum verified"
   fi
-}
+fi
 
-# --- Download prebuilt release ---------------------------------------------
+tar -xzf "$tmp_dir/$asset" -C "$tmp_dir"
+[[ -x "$tmp_dir/$BIN_NAME" ]] || die "downloaded archive did not contain an executable '$BIN_NAME'"
 
-download_release() {
-  require_cmd curl
-  require_cmd tar
+# Install the binary
 
-  read -r os arch < <(detect_platform)
+sudo mkdir -p "$(dirname "$BIN_DEST")"
+sudo cp "$tmp_dir/$BIN_NAME" "$BIN_DEST"
+sudo chmod 755 "$BIN_DEST"
 
-  local tag api_url
-  if [[ -n "$VERSION" ]]; then
-    tag="$VERSION"
-  else
-    api_url="https://api.github.com/repos/${GH_REPO}/releases/latest"
-    tag="$(curl -fsSL "$api_url" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name":\s*"([^"]+)".*/\1/')"
-    [[ -n "$tag" ]] || die "could not determine latest release tag from $api_url"
-  fi
+# Setup helper and man pages
 
-  local asset="wpdev_${os}_${arch}.tar.gz"
-  local url="https://github.com/${GH_REPO}/releases/download/${tag}/${asset}"
-
-  echo "Downloading wpdev ${tag} (${os}/${arch}) ..."
-
-  local tmp_dir
-  tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' EXIT
-
-  curl -fsSL "$url" -o "$tmp_dir/$asset" \
-    || die "download failed — no release asset found at $url (check --version, or that $GH_REPO has published releases)"
-
-  # Verify against checksums.txt if the release publishes one — skips
-  # quietly if it's not there rather than failing the whole install.
-  local checksums_url="https://github.com/${GH_REPO}/releases/download/${tag}/checksums.txt"
-  if curl -fsSL "$checksums_url" -o "$tmp_dir/checksums.txt" 2>/dev/null; then
-    if command -v sha256sum &>/dev/null; then
-      (cd "$tmp_dir" && grep " ${asset}\$" checksums.txt | sha256sum -c -) \
-        || die "checksum verification failed for $asset — aborting"
-      echo "✓ checksum verified"
-    elif command -v shasum &>/dev/null; then
-      (cd "$tmp_dir" && grep " ${asset}\$" checksums.txt | shasum -a 256 -c -) \
-        || die "checksum verification failed for $asset — aborting"
-      echo "✓ checksum verified"
-    fi
-  fi
-
-  tar -xzf "$tmp_dir/$asset" -C "$tmp_dir"
-  [[ -x "$tmp_dir/$BIN_NAME" ]] || die "downloaded archive did not contain an executable '$BIN_NAME'"
-
-  install_binary "$tmp_dir/$BIN_NAME"
-
-  if [[ -f "$tmp_dir/man/wpdev.1" ]]; then
-    install_man "$tmp_dir/man/wpdev.1"
-  else
-    echo "⚠ man page not found in release archive, skipping"
-  fi
-}
-
-# --- Shared install steps ---------------------------------------------------
-
-install_binary() {
-  local src="$1"
-  sudo mkdir -p "$(dirname "$BIN_DEST")"
-  sudo cp "$src" "$BIN_DEST"
-  sudo chmod 755 "$BIN_DEST"
-}
-
-install_man() {
-  local src="$1"
+if [[ -f "$tmp_dir/man/wpdev.1" ]]; then
   sudo mkdir -p "$MAN_DIR"
-  sudo cp "$src" "$MAN_DIR/wpdev.1"
+  sudo cp "$tmp_dir/man/wpdev.1" "$MAN_DIR/wpdev.1"
   sudo mandb &>/dev/null || sudo /usr/libexec/makewhatis /usr/local/share/man &>/dev/null || true
   echo "✓ man page installed — try: man wpdev"
-}
+else
+  echo "⚠ man page not found in release archive, skipping"
+fi
 
-# Best-effort: drop the bash completion script into whichever
-# bash-completion.d directory exists on this system. Non-fatal if none do
-# — the person can still get it manually via `wpdev completion bash`.
 install_bash_completion() {
   local dest
   for dest in /etc/bash_completion.d /usr/local/etc/bash_completion.d; do
@@ -216,21 +140,13 @@ install_bash_completion() {
   echo "  (bash completion not auto-installed — no bash_completion.d directory found; run 'wpdev completion bash' to get the script)"
 }
 
-# --- Run ---------------------------------------------------------------
-
-if [[ "$MODE" == "source" ]]; then
-  build_from_source
-else
-  download_release
-fi
-
-# --- Runtime dirs (created now so first run doesn't need extra prompts) ---
+# Setup runtime dirs
 
 mkdir -p "$HOME/wpdev-sites"
 umask 077
 mkdir -p "$HOME/.wpdev/cache"
 
-# --- Verify -------------------------------------------------------------
+# Validate everything
 
 hash -r 2>/dev/null || true
 
@@ -238,7 +154,7 @@ if command -v wpdev &>/dev/null; then
   install_bash_completion
 
   echo ""
-  echo "✓ wpdev installed successfully"
+  echo "✓ wpdev ${tag} installed successfully"
   echo "  binary:  $BIN_DEST"
   echo "  sites:   $HOME/wpdev-sites"
   echo "  cache:   $HOME/.wpdev/cache"
