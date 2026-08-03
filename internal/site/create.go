@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"wpdev/internal/ddev"
+	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
@@ -41,7 +41,7 @@ func printCreateUsage() {
 	)
 }
 
-func create(args []string) error {
+func create(args []string, env Environment) error {
 	var slug, php, wp, db, webserver, title, adminUser, adminEmail, adminPass, mediaProxy string
 	var yes bool
 	var elasticsearch, redis, phpmyadmin, xdebug *bool
@@ -200,60 +200,59 @@ func create(args []string) error {
 		return err
 	}
 
-	if err := ddev.Run(dir, "config",
-		"--project-type=wordpress",
-		"--project-name="+slug,
-		"--php-version="+php,
-		"--webserver-type="+webserver,
-		"--database="+db,
-		fmt.Sprintf("--xdebug-enabled=%t", useXDebug),
-	); err != nil {
+	if err := env.Configure(dir, ddev.ConfigureOptions{
+		ProjectName:   slug,
+		PHPVersion:    php,
+		WebserverType: webserver,
+		Database:      db,
+		XDebugEnabled: useXDebug,
+	}); err != nil {
 		return err
 	}
-	if err := ddev.Run(dir, "start"); err != nil {
+	if err := env.Start(dir); err != nil {
 		return err
 	}
-	if err := ddev.Run(dir, "wp", "core", "download", "--version="+wp, "--force"); err != nil {
+	if err := env.WP(dir, []string{"core", "download", "--version=" + wp, "--force"}); err != nil {
 		return err
 	}
-	if err := ddev.Run(dir, "wp", "config", "create",
+	if err := env.WP(dir, []string{"config", "create",
 		"--dbname=db", "--dbuser=db", "--dbpass=db", "--dbhost=db", "--force",
-	); err != nil {
+	}); err != nil {
 		return err
 	}
-	if err := ddev.Run(dir, "wp", "core", "install",
-		"--url=https://"+slug+".ddev.site",
-		"--title="+title,
-		"--admin_user="+adminUser,
-		"--admin_password="+adminPass,
-		"--admin_email="+adminEmail,
-	); err != nil {
+	if err := env.WP(dir, []string{"core", "install",
+		"--url=https://" + slug + ".ddev.site",
+		"--title=" + title,
+		"--admin_user=" + adminUser,
+		"--admin_password=" + adminPass,
+		"--admin_email=" + adminEmail,
+	}); err != nil {
 		return err
 	}
 
 	if usePHPMyAdmin {
 		fmt.Println("Adding phpMyAdmin...")
-		if err := ddev.Run(dir, "add-on", "get", "ddev/ddev-phpmyadmin"); err != nil {
+		if err := env.AddOn(dir, "ddev/ddev-phpmyadmin"); err != nil {
 			output.Warn("could not add phpMyAdmin: %v", err)
 			usePHPMyAdmin = false
 		}
 	}
 	if useRedis {
 		fmt.Println("Adding Redis...")
-		if err := ddev.Run(dir, "add-on", "get", "ddev/ddev-redis"); err != nil {
+		if err := env.AddOn(dir, "ddev/ddev-redis"); err != nil {
 			output.Warn("could not add Redis: %v", err)
 			useRedis = false
 		}
 	}
 	if useElasticsearch {
 		fmt.Println("Adding Elasticsearch...")
-		if err := ddev.Run(dir, "add-on", "get", "ddev/ddev-elasticsearch"); err != nil {
+		if err := env.AddOn(dir, "ddev/ddev-elasticsearch"); err != nil {
 			output.Warn("could not add Elasticsearch: %v", err)
 			useElasticsearch = false
 		}
 	}
 	if usePHPMyAdmin || useRedis || useElasticsearch {
-		if err := ddev.Run(dir, "restart"); err != nil {
+		if err := env.Restart(dir); err != nil {
 			output.Warn("restart after adding add-ons failed: %v", err)
 		}
 	}
@@ -283,7 +282,7 @@ func create(args []string) error {
 		output.Warn("could not save site metadata: %v", err)
 	}
 
-	printSiteInfo(dir, m)
+	printSiteInfo(dir, m, env)
 
 	return nil
 }

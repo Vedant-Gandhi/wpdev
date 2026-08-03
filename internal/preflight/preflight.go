@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// CheckDDEV verifies ddev is installed and Docker is running.
-func CheckDDEV() error {
+// Verifies if suitable environment is properly running or not for the CLI to work.
+func CheckSuitableEnv() error {
 	if _, err := exec.LookPath("ddev"); err != nil {
 		return fmt.Errorf("ddev not found on PATH — install: https://ddev.com/get-started")
 	}
@@ -17,14 +17,13 @@ func CheckDDEV() error {
 	return nil
 }
 
-// CheckLandoConflict warns (does not fail) if VIP's Lando proxy is running,
-// since both it and ddev-router want host ports 80/443.
-func CheckLandoConflict() {
+// Tries and check if any conflicting proxy is running.
+func CheckConflict() {
 	out, err := exec.Command("docker", "ps", "--format", "{{.Names}}").Output()
 	if err != nil {
 		return
 	}
 	if strings.Contains(string(out), "landoproxy") {
-		fmt.Println("⚠ VIP/Lando proxy is running — run 'vip dev-env stop' first to avoid port conflicts")
+		fmt.Println("Warning: VIP/Lando proxy is running.")
 	}
 }

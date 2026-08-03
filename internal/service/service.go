@@ -4,11 +4,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"wpdev/internal/ddev"
+
 	"wpdev/internal/output"
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
 )
+
+type Environment interface {
+	AddOn(dir, name string) error
+	RemoveAddOn(dir, name string) error
+	Restart(dir string) error
+}
 
 var validServices = []string{"redis", "elasticsearch"}
 
@@ -49,8 +55,9 @@ func printServiceUsage() {
 	)
 }
 
-// Run dispatches `wpdev service <subcommand>`.
-func Run(args []string) error {
+// Run dispatches `wpdev service <subcommand>`. env is supplied by the
+// caller (main), which owns constructing the concrete implementation.
+func Run(args []string, env Environment) error {
 	if len(args) == 0 {
 		printServiceUsage()
 		return nil
@@ -58,9 +65,9 @@ func Run(args []string) error {
 	sub, rest := args[0], args[1:]
 	switch sub {
 	case "add":
-		return toggle(rest, true)
+		return toggle(rest, true, env)
 	case "remove":
-		return toggle(rest, false)
+		return toggle(rest, false, env)
 	default:
 		printServiceUsage()
 		fmt.Printf("\nUnrecognized subcommand: %s\n", sub)
@@ -68,7 +75,7 @@ func Run(args []string) error {
 	}
 }
 
-func toggle(args []string, adding bool) error {
+func toggle(args []string, adding bool, env Environment) error {
 	var slug, service string
 	i := 0
 	for i < len(args) {
@@ -115,14 +122,16 @@ func toggle(args []string, adding bool) error {
 	}
 	addon := addonName(service)
 
-	verb := "get"
-	if !adding {
-		verb = "remove"
+	if adding {
+		if err := env.AddOn(dir, addon); err != nil {
+			return err
+		}
+	} else {
+		if err := env.RemoveAddOn(dir, addon); err != nil {
+			return err
+		}
 	}
-	if err := ddev.Run(dir, "add-on", verb, addon); err != nil {
-		return err
-	}
-	if err := ddev.Run(dir, "restart"); err != nil {
+	if err := env.Restart(dir); err != nil {
 		return err
 	}
 

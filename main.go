@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"wpdev/internal/completion"
+	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
 	"wpdev/internal/preflight"
 	"wpdev/internal/service"
@@ -14,23 +15,16 @@ import (
 )
 
 // command describes one top-level subcommand: its name, help text, and the
-// handler to invoke. usage() and main()'s dispatch both read from this
-// single list, so adding a command means adding one entry here.
+// handler to invoke. usage() and main()'s dispatch both read from the same
+// list, so adding a command means adding one entry where it's built.
 type command struct {
 	name string
 	desc string
 	run  func(args []string) error
 }
 
-var commands = []command{
-	{"site", "Manage WordPress sites (create, list, start, stop, delete, ssh, exec, wp, login, db)", site.Run},
-	{"service", "Manage add-on services (redis, elasticsearch)", service.Run},
-	{"versions", "Show available PHP/WordPress/DB versions (list, clear-cache)", versions.Run},
-	{"completion", "Generate a shell completion script (bash, zsh)", completion.Run},
-	{"uninstall", "Uninstall wpdev (use --purge to also remove everything including sites and cache data)", uninstall.Run},
-}
-
-func usage() {
+// Prints the helper level text.
+func usage(commands []command) {
 	fmt.Println("wpdev: A ddev-based WordPress dev environment manager")
 	fmt.Println()
 	fmt.Println("USAGE:")
@@ -55,21 +49,38 @@ func usage() {
 }
 
 func main() {
+
+	env := ddev.New()
+
 	if err := preflight.CheckDDEV(); err != nil {
 		fmt.Fprintln(os.Stderr, output.Error("%v", err))
 		os.Exit(1)
 	}
-	preflight.CheckLandoConflict()
+
+	// We are preventing if any other env is running.
+	preflight.CheckConflict()
+
+	// Build all the commands list.
+	commands := []command{
+		{"site", "Manage WordPress sites (create, list, start, stop, delete, ssh, exec, wp, login, db, media-proxy)",
+			func(args []string) error { return site.Run(args, env) }},
+		{"service", "Manage add-on services (redis, elasticsearch)",
+			func(args []string) error { return service.Run(args, env) }},
+		{"versions", "Show available PHP/WordPress/DB versions (list, clear-cache)", versions.Run},
+		{"completion", "Generate a shell completion script (bash, zsh)", completion.Run},
+		{"uninstall", "Uninstall wpdev (use --purge to also remove ~/wpdev-sites and ~/.wpdev)",
+			func(args []string) error { return uninstall.Run(args, env) }},
+	}
 
 	if len(os.Args) < 2 {
-		usage()
+		usage(commands)
 		return
 	}
 
 	cmdName := os.Args[1]
 
 	if cmdName == "help" || cmdName == "-h" || cmdName == "--help" {
-		usage()
+		usage(commands)
 		return
 	}
 

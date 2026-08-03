@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"wpdev/internal/ddev"
 	"wpdev/internal/output"
 	"wpdev/internal/validate"
 )
@@ -48,7 +47,7 @@ func printDbExportUsage() {
 }
 
 // dbCmd dispatches `wpdev site db <import|export>`.
-func dbCmd(args []string) error {
+func dbCmd(args []string, env Environment) error {
 	if len(args) == 0 {
 		printDbUsage()
 		return nil
@@ -56,9 +55,9 @@ func dbCmd(args []string) error {
 	sub, rest := args[0], args[1:]
 	switch sub {
 	case "import":
-		return dbImport(rest)
+		return dbImport(rest, env)
 	case "export":
-		return dbExport(rest)
+		return dbExport(rest, env)
 	default:
 		printDbUsage()
 		fmt.Printf("\nUnrecognized subcommand: %s\n", sub)
@@ -66,8 +65,11 @@ func dbCmd(args []string) error {
 	}
 }
 
-//Imports a DB dump from a file.
-func dbImport(args []string) error {
+// dbImport imports a database dump into a site. The source can be a local
+// file path or an http(s) URL — URLs are downloaded to a temp file first.
+// If --search-replace old,new is given, a wp search-replace is run across
+// all tables immediately after the import.
+func dbImport(args []string, env Environment) error {
 	var slug, source, searchReplace string
 	i := 0
 	for i < len(args) {
@@ -130,7 +132,7 @@ func dbImport(args []string) error {
 	}
 
 	fmt.Println("Importing database...")
-	if err := ddev.Run(dir, "import-db", "--src="+localPath); err != nil {
+	if err := env.ImportDB(dir, localPath); err != nil {
 		return err
 	}
 
@@ -138,7 +140,7 @@ func dbImport(args []string) error {
 		fmt.Println("Running search-replace...")
 		// "--" stops wp-cli from parsing searchFrom/searchTo as flags if
 		// either happens to start with a dash.
-		if err := ddev.Run(dir, "wp", "search-replace", "--all-tables", "--precise", "--", searchFrom, searchTo); err != nil {
+		if err := env.WP(dir, []string{"search-replace", "--all-tables", "--precise", "--", searchFrom, searchTo}); err != nil {
 			return err
 		}
 	}
@@ -147,7 +149,8 @@ func dbImport(args []string) error {
 	return nil
 }
 
-// Fetch a dump from URL.
+// downloadToTemp fetches a URL to a temp file, preserving the source's
+// extension (.sql, .sql.gz, .tar.gz, ...) so ddev can detect the format.
 func downloadToTemp(url string) (string, error) {
 	client := &http.Client{Timeout: 5 * time.Minute}
 	resp, err := client.Get(url)
@@ -184,7 +187,7 @@ func downloadToTemp(url string) (string, error) {
 
 // dbExport exports a site's database to a local file. Defaults to
 // <slug>-<timestamp>.sql.gz in the current directory if no path is given.
-func dbExport(args []string) error {
+func dbExport(args []string, env Environment) error {
 	if len(args) < 1 {
 		printDbExportUsage()
 		return nil
@@ -206,7 +209,7 @@ func dbExport(args []string) error {
 	}
 
 	fmt.Println("Exporting database...")
-	if err := ddev.Run(dir, "export-db", "--file="+outPath); err != nil {
+	if err := env.ExportDB(dir, outPath); err != nil {
 		return err
 	}
 

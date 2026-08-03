@@ -6,13 +6,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"wpdev/internal/ddev"
 	"wpdev/internal/output"
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
 )
 
-func list() error {
+func list(env Environment) error {
 	root := sitesRoot()
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) == 0 {
@@ -33,7 +32,7 @@ func list() error {
 		found = true
 
 		status := "unknown"
-		if out, err := ddev.Output(dir, "describe", "-j"); err == nil {
+		if out, err := env.Describe(dir); err == nil {
 			var parsed struct {
 				Raw struct {
 					Status string `json:"status"`
@@ -46,7 +45,7 @@ func list() error {
 
 		fmt.Printf("── %s (%s) ──\n", slug, status)
 		if m, err := loadMeta(dir); err == nil {
-			printSiteInfo(dir, *m)
+			printSiteInfo(dir, *m, env)
 		} else {
 			fmt.Println("  (no saved credentials — site may have been created outside wpdev)")
 		}
@@ -58,7 +57,7 @@ func list() error {
 	return nil
 }
 
-func startStop(args []string, action string) error {
+func startStop(args []string, action string, env Environment) error {
 	if len(args) < 1 {
 		output.Usage(fmt.Sprintf("Usage: wpdev site %s <slug>", action))
 		return nil
@@ -71,10 +70,13 @@ func startStop(args []string, action string) error {
 	if err != nil {
 		return err
 	}
-	return ddev.Run(dir, action)
+	if action == "start" {
+		return env.Start(dir)
+	}
+	return env.Stop(dir)
 }
 
-func del(args []string) error {
+func del(args []string, env Environment) error {
 	var slug string
 	force := false
 	for _, a := range args {
@@ -105,7 +107,7 @@ func del(args []string) error {
 		fmt.Println("aborted")
 		return nil
 	}
-	if err := ddev.Run(dir, "delete", "-Oy"); err != nil {
+	if err := env.Delete(dir); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(dir); err != nil {
@@ -115,7 +117,7 @@ func del(args []string) error {
 	return nil
 }
 
-func sshInto(args []string) error {
+func sshInto(args []string, env Environment) error {
 	if len(args) < 1 {
 		output.Usage("Usage: wpdev site ssh <slug>")
 		return nil
@@ -128,7 +130,7 @@ func sshInto(args []string) error {
 	if err != nil {
 		return err
 	}
-	return ddev.Run(dir, "ssh")
+	return env.SSH(dir)
 }
 
 func printExecUsage() {
@@ -140,7 +142,7 @@ func printExecUsage() {
 	)
 }
 
-func execIn(args []string) error {
+func execIn(args []string, env Environment) error {
 	if len(args) < 1 {
 		printExecUsage()
 		return nil
@@ -161,10 +163,10 @@ func execIn(args []string) error {
 	if err != nil {
 		return err
 	}
-	return ddev.Run(dir, append([]string{"exec", "--"}, rest...)...)
+	return env.Exec(dir, rest)
 }
 
-func wpCli(args []string) error {
+func wpCli(args []string, env Environment) error {
 	if len(args) < 1 {
 		output.Usage(
 			"Usage: wpdev site wp <slug> -- <wp-cli args...>",
@@ -186,5 +188,5 @@ func wpCli(args []string) error {
 	if err != nil {
 		return err
 	}
-	return ddev.Run(dir, append([]string{"wp", "--"}, rest...)...)
+	return env.WP(dir, rest)
 }
