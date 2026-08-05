@@ -8,25 +8,41 @@ A small CLI that wraps `ddev` so general WordPress dev feels like using VIP CLI,
 - VIP CLI is the opposite: great scriptable interface, but it only makes sense on VIP projects. It has great ergonomics, utlities and it works like a charm out of the box.
 
 ## Why not just use ddev or Lando
+
 Personally I find it a big hassle and juggle to setup ddev and lando. Moreover it does not have that feel of the VIP CLI. I wanted something that I can just get out of the box and have a very good CLI interface to manage my WordPress sites easily.
 
 ## What you need first
 
-- Go 1.26+ (only if you're building from source)
 - [DDEV](https://ddev.com/get-started/) installed
 - Docker running (or Colima / OrbStack, whatever you're using)
+- Go 1.26+ — only if building from source (`install-source.sh`); not needed if you install a prebuilt release (`install.sh`)
 
 ## Installing
+
+**From a prebuilt release** (no Go required):
+
+```
+curl -fsSL https://raw.githubusercontent.com/Vedant-Gandhi/wpdev/main/install.sh | bash
+```
+
+or, from a clone:
+
+```
+./install.sh              # installs the latest release
+./install.sh --version v1.2.3
+```
+
+**From source:**
 
 ```
 git clone <this-repo>
 cd wpdev
 go mod download
-chmod +x install.sh
-./install.sh
+chmod +x install-source.sh
+./install-source.sh
 ```
 
-That builds the binary and drops it in `/usr/local/bin/wpdev`, plus installs a man page so `man wpdev` works too.
+Either way you get the binary in `/usr/local/bin/wpdev`, a man page (`man wpdev` works), and shell completion set up automatically for bash and zsh (system-wide if a completions directory exists, otherwise appended to your `~/.bashrc`/`~/.zshrc`).
 
 ## Using it
 
@@ -34,13 +50,13 @@ That builds the binary and drops it in `/usr/local/bin/wpdev`, plus installs a m
 wpdev help
 ```
 
-Every top-level command shows its own subcommand list if you run it with nothing after it, e.g. `wpdev site` or `wpdev versions` on their own just print usage.
+Every top-level command shows its own subcommand list if you run it with nothing after it, e.g. `wpdev site` or `wpdev versions` on their own just print usage. Missing or unrecognized arguments print usage too, not a red error.
 
 **Sites:**
 
 ```
 wpdev site create <slug> [flags]
-wpdev site list
+wpdev site list [--json]
 wpdev site start <slug>
 wpdev site stop <slug>
 wpdev site delete <slug> [--force]
@@ -50,6 +66,15 @@ wpdev site wp <slug> -- <wp-cli args>  # wp-cli, from outside the container
 wpdev site login <slug> [--user <username>]   # one-time magic login link, no password needed
 wpdev site db import <slug> <path-or-url> [--search-replace old,new]
 wpdev site db export <slug> [output-path]
+wpdev site media-proxy set <slug> <url>       # missing uploads 302-redirect here instead of 404ing
+wpdev site media-proxy show <slug>
+wpdev site media-proxy remove <slug>
+wpdev site clone <slug> <new-slug>            # duplicate a site's files, database, and settings
+wpdev site update <slug> [--php <v>] [--wp <v>]   # change PHP/WordPress version in place
+wpdev site snapshot create <slug> [name]      # DB + uploads snapshot, independent of the site itself
+wpdev site snapshot list <slug>
+wpdev site snapshot restore <slug> <name>
+wpdev site snapshot delete <slug> <name>
 ```
 
 `create` flags:
@@ -61,6 +86,7 @@ wpdev site db export <slug> [output-path]
 --db <type:version>
 --webserver <nginx-fpm|apache-fpm>
 --admin-user / --admin-email / --admin-password
+--media-proxy <url>                    (production domain to redirect missing uploads to; blank = skip)
 --elasticsearch / --no-elasticsearch   (default: no)
 --redis / --no-redis                   (default: no)
 --phpmyadmin / --no-phpmyadmin         (default: yes)
@@ -68,15 +94,23 @@ wpdev site db export <slug> [output-path]
 -y / --yes                             (skip all prompts, use defaults)
 ```
 
-Skip any flag and it'll ask you interactively, in this order: title → PHP → WordPress → database → webserver → Elasticsearch → Redis → phpMyAdmin → XDebug. Add `-y` on `create` if you want it to stop asking questions and use sane defaults.
+Skip any flag and it'll ask you interactively, in this order: title → PHP → WordPress → database → webserver → Elasticsearch → Redis → phpMyAdmin → XDebug → media proxy URL. Add `-y` on `create` if you want it to stop asking questions and use sane defaults.
 
-`site create` and `site list` both print the site URL, wp-admin URL, admin credentials, and when enabled: phpMyAdmin, Redis, and Elasticsearch URLs for that site.
+`site create` and `site list` both print the site URL, wp-admin URL, admin credentials, and when enabled: phpMyAdmin, Redis, Elasticsearch URLs, and the media proxy target for that site. `site list --json` prints the same information as a JSON array instead, for scripting.
 
 `site login` generates a one-time, passwordless login link (installs `wp-cli/login-command` on first use per project).
 
 `site db import` accepts either a local file path or an `http(s)://` URL (downloaded automatically). `--search-replace old,new` runs a `wp search-replace --all-tables --precise` right after import — both the search value and the replace value are required, comma-separated.
 
 `site db export` defaults to `<slug>-<timestamp>.sql.gz` in the current directory if you don't give it a path.
+
+`site media-proxy` drops a small mu-plugin into the site: any request under `/wp-content/uploads/` that 404s locally gets 302-redirected to the same path on the configured URL instead. Nothing is fetched or cached — real local uploads are never touched, since the check is just "does this file already exist on disk."
+
+`site clone` exports the source's database, copies its files, spins up a new ddev project with the same PHP/DB/webserver/XDebug config (read live from ddev, not cached), imports the database, and rewrites site URLs in it. Admin credentials and add-on choices come along for the ride.
+
+`site update` changes PHP and/or WordPress version on an existing site without recreating it — reads the site's *current* config live from ddev each time rather than trusting anything cached, so it can't drift out of sync with reality.
+
+`site snapshot` is a lightweight save/restore point for a single site's database + `wp-content/uploads`, stored under `~/.wpdev/snapshots/<slug>/<name>/`, independent of the site directory. `restore` asks for confirmation since it overwrites the current database and uploads.
 
 **Services:**
 
@@ -88,24 +122,35 @@ wpdev service remove <slug> [--service redis|elasticsearch]
 **Versions:**
 
 ```
-wpdev versions list
+wpdev versions list [--json]
 wpdev versions clear-cache
 ```
 
 `list` pulls current PHP versions from DDEV itself and current WordPress versions from wordpress.org, caching them locally for a day. PHP shows the latest 3 versions of the current major plus the latest 2 of the previous major; WordPress shows the latest 6. `clear-cache` wipes that cache so the next call re-fetches from the network.
 
+**Shell completion:**
+
+```
+wpdev completion bash
+wpdev completion zsh
+```
+
+Set up automatically by both install scripts; run these directly if you ever need to re-source it manually (`source <(wpdev completion bash)`).
+
 ## Where things live
 
 - `~/wpdev-sites/` — every site you create, one folder each, each a real DDEV project
 - `~/.wpdev/cache/` — the version lists mentioned above
+- `~/.wpdev/snapshots/<slug>/` — DB + uploads snapshots for that site
 
 ## Getting rid of it
 
 ```
-./uninstall.sh
+wpdev uninstall           # removes the binary + man page
+wpdev uninstall --purge   # also deletes ~/wpdev-sites and ~/.wpdev — your actual sites!
 ```
 
-## More detail
+## More details
 
 ```
 man wpdev

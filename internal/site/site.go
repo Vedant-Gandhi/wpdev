@@ -1,5 +1,6 @@
 // Package site implements `wpdev site <subcommand>` — creating, listing,
 // and managing individual WordPress/DDEV projects.
+
 package site
 
 import (
@@ -37,6 +38,13 @@ type Environment interface {
 
 // meta is what we persist per-site so `site list` can show credentials
 // and service URLs again later without re-deriving anything.
+//
+// Deliberately does NOT include PHP/WP/DB/webserver version — those are
+// either facts ddev already tracks (PHP/DB/webserver, readable live via
+// Describe) or facts nothing but wp-cli can know accurately (WordPress
+// version, since it can change via `wp core update` outside wpdev
+// entirely). Caching either would go stale silently; querying live never
+// does.
 type meta struct {
 	Slug          string    `json:"slug"`
 	Title         string    `json:"title"`
@@ -108,7 +116,7 @@ func Run(args []string, env Environment) error {
 	case "create":
 		return create(rest, env)
 	case "list":
-		return list(env)
+		return list(rest, env)
 	case "start":
 		return startStop(rest, "start", env)
 	case "stop":
@@ -127,6 +135,12 @@ func Run(args []string, env Environment) error {
 		return dbCmd(rest, env)
 	case "media-proxy":
 		return mediaProxyCmd(rest)
+	case "clone":
+		return clone(rest, env)
+	case "update":
+		return update(rest, env)
+	case "snapshot":
+		return snapshotCmd(rest, env)
 	default:
 		printSiteUsage()
 		fmt.Printf("\nUnrecognized subcommand: %s\n", sub)
@@ -140,7 +154,7 @@ func printSiteUsage() {
 		"",
 		"Subcommands:",
 		"  create <slug> [flags]              create a new WordPress site",
-		"  list                                list all sites",
+		"  list [--json]                       list all sites",
 		"  start <slug>                        start a stopped site",
 		"  stop <slug>                         stop a running site",
 		"  delete <slug> [--force]             delete a site and its database",
@@ -150,6 +164,9 @@ func printSiteUsage() {
 		"  login <slug> [--user <name>]        generate a one-time login link",
 		"  db import|export <slug> ...         import or export the database",
 		"  media-proxy set|show|remove <slug>  manage the missing-uploads proxy",
+		"  clone <slug> <new-slug>             duplicate a site's files, database, and settings",
+		"  update <slug> [--php V] [--wp V]    change PHP/WordPress version on an existing site",
+		"  snapshot create|list|restore|delete <slug> ...   local DB+uploads snapshots",
 		"",
 		"Run any subcommand with no arguments to see its specific usage.",
 	)
