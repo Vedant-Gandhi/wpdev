@@ -11,14 +11,46 @@ import (
 	"wpdev/internal/validate"
 )
 
-func list(env Environment) error {
+// siteJSON is site list --json's per-site shape. Mirrors what
+// printSiteInfo shows in text form, so the two stay in sync by
+// construction rather than by remembering to update both.
+type siteJSON struct {
+	Slug          string `json:"slug"`
+	Status        string `json:"status"`
+	Directory     string `json:"directory"`
+	URL           string `json:"url"`
+	AdminURL      string `json:"admin_url"`
+	AdminUser     string `json:"admin_user,omitempty"`
+	AdminEmail    string `json:"admin_email,omitempty"`
+	MailpitURL    string `json:"mailpit_url,omitempty"`
+	PHPMyAdminURL string `json:"phpmyadmin_url,omitempty"`
+	RedisAddr     string `json:"redis_addr,omitempty"`
+	ElasticURL    string `json:"elasticsearch_url,omitempty"`
+	XDebug        bool   `json:"xdebug"`
+	MediaProxy    string `json:"media_proxy,omitempty"`
+	HasMeta       bool   `json:"has_meta"`
+}
+
+func list(args []string, env Environment) error {
+	asJSON := false
+	for _, a := range args {
+		if a == "--json" {
+			asJSON = true
+		}
+	}
+
 	root := sitesRoot()
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) == 0 {
+		if asJSON {
+			fmt.Println("[]")
+			return nil
+		}
 		fmt.Println("No sites found. Create one with: wpdev site create <slug>")
 		return nil
 	}
 
+	var records []siteJSON
 	found := false
 	for _, e := range entries {
 		if !e.IsDir() {
@@ -31,26 +63,74 @@ func list(env Environment) error {
 		}
 		found = true
 
+		var describeRaw struct {
+			Raw struct {
+				Status       string `json:"status"`
+				MailpitURL   string `json:"mailpit_url"`
+				MailpitHTTPS string `json:"mailpit_https_url"`
+			} `json:"raw"`
+		}
 		status := "unknown"
 		if out, err := env.Describe(dir); err == nil {
-			var parsed struct {
-				Raw struct {
-					Status string `json:"status"`
-				} `json:"raw"`
-			}
-			if json.Unmarshal([]byte(out), &parsed) == nil {
-				status = parsed.Raw.Status
+			if json.Unmarshal([]byte(out), &describeRaw) == nil {
+				status = describeRaw.Raw.Status
 			}
 		}
 
-		fmt.Printf("── %s (%s) ──\n", slug, status)
-		if m, err := loadMeta(dir); err == nil {
-			printSiteInfo(dir, *m, env)
-		} else {
-			fmt.Println("  (no saved credentials — site may have been created outside wpdev)")
+		if !asJSON {
+			fmt.Printf("── %s (%s) ──\n", slug, status)
+			if m, err := loadMeta(dir); err == nil {
+				printSiteInfo(dir, *m, env)
+			} else {
+				fmt.Println("  (no saved credentials — site may have been created outside wpdev)")
+			}
+			fmt.Println()
+			continue
 		}
-		fmt.Println()
+
+		rec := siteJSON{
+			Slug:      slug,
+			Status:    status,
+			Directory: dir,
+			URL:       fmt.Sprintf("https://%s.ddev.site", slug),
+			AdminURL:  fmt.Sprintf("https://%s.ddev.site/wp-admin", slug),
+		}
+		if describeRaw.Raw.MailpitHTTPS != "" {
+			rec.MailpitURL = describeRaw.Raw.MailpitHTTPS
+		} else {
+			rec.MailpitURL = describeRaw.Raw.MailpitURL
+		}
+		if m, err := loadMeta(dir); err == nil {
+			rec.HasMeta = true
+			rec.AdminUser = m.AdminUser
+			rec.AdminEmail = m.AdminEmail
+			rec.XDebug = m.XDebug
+			rec.MediaProxy = m.MediaProxy
+			if m.PHPMyAdmin {
+				rec.PHPMyAdminURL = fmt.Sprintf("https://%s.ddev.site:8037", slug)
+			}
+			if m.Redis {
+				rec.RedisAddr = fmt.Sprintf("%s-redis:6379", slug)
+			}
+			if m.Elasticsearch {
+				rec.ElasticURL = fmt.Sprintf("https://%s.ddev.site:9200", slug)
+			}
+		}
+		records = append(records, rec)
 	}
+
+	if asJSON {
+		if records == nil {
+			records = []siteJSON{}
+		}
+		data, err := json.MarshalIndent(records, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(data))
+		return nil
+	}
+
 	if !found {
 		fmt.Println("No sites found. Create one with: wpdev site create <slug>")
 	}

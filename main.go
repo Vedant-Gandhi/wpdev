@@ -23,7 +23,9 @@ type command struct {
 	run  func(args []string) error
 }
 
-// Prints the helper level text.
+// usage prints the top-level help text, including the COMMANDS list built
+// from commands — passed in rather than read from a package global, since
+// commands itself depends on env and can only be built inside main().
 func usage(commands []command) {
 	fmt.Println("wpdev: A ddev-based WordPress dev environment manager")
 	fmt.Println()
@@ -49,20 +51,22 @@ func usage(commands []command) {
 }
 
 func main() {
-
+	// The one place a concrete environment gets constructed. Everything
+	// downstream (site.Run, service.Run, uninstall.Run) only ever sees it
+	// through the narrow interface each of those packages declared for
+	// itself — main is the composition root.
 	env := ddev.New()
 
 	if err := preflight.CheckSuitableEnv(); err != nil {
 		fmt.Fprintln(os.Stderr, output.Error("%v", err))
 		os.Exit(1)
 	}
-
-	// We are preventing if any other env is running.
 	preflight.CheckConflict()
 
-	// Build all the commands list.
+	// Built here, not at package level, because the site/service/uninstall
+	// entries close over env, which doesn't exist until the line above.
 	commands := []command{
-		{"site", "Manage WordPress sites (create, list, start, stop, delete, ssh, exec, wp, login, db, media-proxy)",
+		{"site", "Manage WordPress sites (create, list, start, stop, delete, ssh, exec, wp, login, db, media-proxy, clone, update, snapshot)",
 			func(args []string) error { return site.Run(args, env) }},
 		{"service", "Manage add-on services (redis, elasticsearch)",
 			func(args []string) error { return service.Run(args, env) }},

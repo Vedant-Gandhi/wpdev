@@ -119,7 +119,8 @@ func latestNPerMajor(versions []string, counts []int) []string {
 	return result
 }
 
-// Return the 6 most latest split in a ratio of 3 latest and 2 previous.
+// WordPress returns the 6 most recent versions from WordPress.org's
+// stable-check API, latest first.
 func WordPress() ([]string, error) {
 	if cached, ok := readCache("wp.txt", 24*time.Hour); ok {
 		return cached, nil
@@ -183,7 +184,8 @@ func Webserver() []string {
 	return []string{"nginx-fpm", "apache-fpm"}
 }
 
-// ClearCache removes the cached data.
+// ClearCache removes the cached php.txt/wp.txt files so the next call to
+// PHP() or WordPress() re-fetches from the network.
 func ClearCache() error {
 	dir := cacheDir()
 	entries, err := os.ReadDir(dir)
@@ -216,7 +218,7 @@ func Run(args []string) error {
 
 	switch args[0] {
 	case "list":
-		return list()
+		return list(args[1:])
 	case "clear-cache":
 		if err := ClearCache(); err != nil {
 			return err
@@ -235,12 +237,27 @@ func printVersionsUsage() {
 		"Usage: wpdev versions <list|clear-cache>",
 		"",
 		"Subcommands:",
-		"  list          show available PHP/WordPress/DB/webserver options",
-		"  clear-cache   wipe the cached PHP/WordPress version lists so the next 'list' re-fetches",
+		"  list [--json]  show available PHP/WordPress/DB/webserver options",
+		"  clear-cache    wipe the cached PHP/WordPress version lists so the next 'list' re-fetches",
 	)
 }
 
-func list() error {
+// versionsJSON is list's --json shape.
+type versionsJSON struct {
+	PHP       []string `json:"php"`
+	WordPress []string `json:"wordpress"`
+	Database  []string `json:"database"`
+	Webserver []string `json:"webserver"`
+}
+
+func list(args []string) error {
+	asJSON := false
+	for _, a := range args {
+		if a == "--json" {
+			asJSON = true
+		}
+	}
+
 	php, err := PHP()
 	if err != nil {
 		return err
@@ -249,6 +266,21 @@ func list() error {
 	if err != nil {
 		return err
 	}
+
+	if asJSON {
+		data, err := json.MarshalIndent(versionsJSON{
+			PHP:       php,
+			WordPress: wp,
+			Database:  DB(),
+			Webserver: Webserver(),
+		}, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(data))
+		return nil
+	}
+
 	fmt.Println("PHP:", strings.Join(php, ", "))
 	fmt.Println("WordPress:", strings.Join(wp, ", "))
 	fmt.Println("Database:", strings.Join(DB(), ", "))
@@ -256,7 +288,9 @@ func list() error {
 	return nil
 }
 
-// versionLess compares two "MAJOR.MINOR"-style version strings numerically.
+// versionLess compares two "MAJOR.MINOR"-style version strings numerically
+// across an arbitrary number of dot-separated segments, e.g. "8.10" sorts
+// after "8.9", and "6.4.3" compares correctly against "6.4".
 func versionLess(a, b string) bool {
 	pa := strings.Split(a, ".")
 	pb := strings.Split(b, ".")
