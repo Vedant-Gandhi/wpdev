@@ -18,12 +18,15 @@ func CheckSuitableEnv() error {
 }
 
 // Tries and check if any conflicting proxy is running.
-func CheckConflict() {
+func CheckConflict() error {
 	out, err := exec.Command("docker", "ps", "--format", "{{.Names}}").Output()
+
 	if err != nil {
-		return
+		return fmt.Errorf("Failed to check if any conflicting environment is running or not")
 	}
 	if strings.Contains(string(out), "landoproxy") {
-		fmt.Println("Warning: VIP/Lando proxy is running.")
+		return fmt.Errorf("Warning: VIP/Lando proxy is running.")
 	}
+
+	return nil
 }
