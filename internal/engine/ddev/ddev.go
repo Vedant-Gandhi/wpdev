@@ -1,4 +1,3 @@
-// Implement ddev commands.
 package ddev
 
 import (
@@ -85,12 +84,21 @@ func (Env) Exec(dir string, args []string) error {
 	return run(dir, append([]string{"exec", "--"}, args...)...)
 }
 
+// WP and WPOutput deliberately do NOT prepend "--" the way Exec does.
+// `ddev exec` needs "--" to separate ddev's own flags from the command
+// to run; `ddev wp` instead forwards args straight through to the wp-cli
+// binary inside the container, and wp-cli treats a leading "--" as an
+// (invalid) attempted subcommand name, not an options terminator — so
+// prepending it here breaks every call, not just ones with dash-prefixed
+// values. Callers that need to shield a specific positional value (e.g.
+// login's username, search-replace's old/new) should include their own
+// "--" in args at the right position, same as they already do.
 func (Env) WP(dir string, args []string) error {
-	return run(dir, append([]string{"wp", "--"}, args...)...)
+	return run(dir, append([]string{"wp"}, args...)...)
 }
 
 func (Env) WPOutput(dir string, args []string) (string, error) {
-	return output(dir, append([]string{"wp", "--"}, args...)...)
+	return output(dir, append([]string{"wp"}, args...)...)
 }
 
 func (Env) ImportDB(dir, src string) error {
