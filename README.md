@@ -22,7 +22,7 @@ Personally I find it a big hassle and juggle to setup ddev and lando. Moreover i
 **From a prebuilt release** (no Go required):
 
 ```
-curl -fsSL https://raw.githubusercontent.com/<owner>/wpdev/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Vedant-Gandhi/wpdev/main/install.sh | bash
 ```
 
 or, from a clone:
