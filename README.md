@@ -150,9 +150,7 @@ wpdev uninstall           # removes the binary + man page
 wpdev uninstall --purge   # also deletes ~/wpdev-sites and ~/.wpdev — your actual sites!
 ```
 
-`uninstall.sh` still works too, as a fallback for the one case the built-in command can't cover: a broken install where the `wpdev` binary itself is missing or won't run.
-
-## More detail
+## More details
 
 ```
 man wpdev
