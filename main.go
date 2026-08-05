@@ -51,10 +51,6 @@ func usage(commands []command) {
 }
 
 func main() {
-	// The one place a concrete environment gets constructed. Everything
-	// downstream (site.Run, service.Run, uninstall.Run) only ever sees it
-	// through the narrow interface each of those packages declared for
-	// itself — main is the composition root.
 	env := ddev.New()
 
 	if err := preflight.CheckSuitableEnv(); err != nil {
@@ -63,8 +59,6 @@ func main() {
 	}
 	preflight.CheckConflict()
 
-	// Built here, not at package level, because the site/service/uninstall
-	// entries close over env, which doesn't exist until the line above.
 	commands := []command{
 		{"site", "Manage WordPress sites (create, list, start, stop, delete, ssh, exec, wp, login, db, media-proxy, clone, update, snapshot)",
 			func(args []string) error { return site.Run(args, env) }},
