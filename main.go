@@ -53,11 +53,18 @@ func usage(commands []command) {
 func main() {
 	env := ddev.New()
 
-	if err := preflight.CheckSuitableEnv(); err != nil {
+	err := preflight.CheckSuitableEnv()
+
+	// We are preventing if current env is suitable for running or not.
+	if err != nil {
 		fmt.Fprintln(os.Stderr, output.Error("%v", err))
 		os.Exit(1)
 	}
-	preflight.CheckConflict()
+	err = preflight.CheckConflict()
+
+	if err != nil {
+		output.Warn("%v", err)
+	}
 
 	commands := []command{
 		{"site", "Manage WordPress sites (create, list, start, stop, delete, ssh, exec, wp, login, db, media-proxy, clone, update, snapshot)",

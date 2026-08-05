@@ -42,9 +42,7 @@ func writeCache(name string, lines []string) {
 	os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600)
 }
 
-// PHP scrapes ddev's own validator error message for the supported PHP
-// version list, so this list never drifts from what ddev actually supports.
-// Returned latest-first, capped at 6 versions.
+// Returned latest-first, capped at 3 major latest versions and 2 recent.
 func PHP() ([]string, error) {
 	if cached, ok := readCache("php.txt", 24*time.Hour); ok {
 		return cached, nil
@@ -288,9 +286,7 @@ func list(args []string) error {
 	return nil
 }
 
-// versionLess compares two "MAJOR.MINOR"-style version strings numerically
-// across an arbitrary number of dot-separated segments, e.g. "8.10" sorts
-// after "8.9", and "6.4.3" compares correctly against "6.4".
+// versionLess compares two "MAJOR.MINOR"-style version strings numerically.
 func versionLess(a, b string) bool {
 	pa := strings.Split(a, ".")
 	pb := strings.Split(b, ".")
