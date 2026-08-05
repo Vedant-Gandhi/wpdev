@@ -1,6 +1,5 @@
 // Package site implements `wpdev site <subcommand>` — creating, listing,
 // and managing individual WordPress/DDEV projects.
-
 package site
 
 import (
@@ -16,7 +15,7 @@ import (
 
 // Environment is what this package needs from whatever dev-tooling backend
 // is actually running the project. Declared here, by the caller, per Go
-// convention — not by the package that implements it (ddevengine). Only
+// convention — not by the package that implements it (internal/engine/ddev). Only
 // ddev is implemented today; a second implementation just needs to satisfy
 // this same shape, no changes required here.
 type Environment interface {
@@ -34,6 +33,11 @@ type Environment interface {
 	AddOn(dir, name string) error
 	RemoveAddOn(dir, name string) error
 	Describe(dir string) (string, error)
+	// SupportedPHPVersions reports which PHP versions this engine can
+	// actually build — separate from versions.PHP(), which reports
+	// which PHP versions exist upstream. Callers building a picker
+	// should intersect the two.
+	SupportedPHPVersions() ([]string, error)
 }
 
 // meta is what we persist per-site so `site list` can show credentials

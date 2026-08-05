@@ -3,11 +3,9 @@ package versions
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,38 +40,52 @@ func writeCache(name string, lines []string) {
 	os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600)
 }
 
-// Returned latest-first, capped at 3 major latest versions and 2 recent.
+// PHP scrapes ddev's own validator error message for the supported PHP
+// PHP returns the set of PHP versions that currently exist upstream,
+// latest-first: the 3 most recent patch-less versions of the current
+// major, plus the 2 most recent of the previous major (e.g.
+// 8.5/8.4/8.3, 7.4/7.3). Sourced from endoflife.date — this is
+// deliberately engine-agnostic: it answers "what PHP versions exist,"
+// not "what can ddev build." Whether a given engine (ddev today,
+// something else later) can actually build a given version is a
+// separate question, answered by that engine's own
+// SupportedPHPVersions() — see internal/engine/ddev for ddev's version
+// of that. Callers wanting a buildable list should intersect this with
+// the engine's supported set, not use this alone.
 func PHP() ([]string, error) {
 	if cached, ok := readCache("php.txt", 24*time.Hour); ok {
 		return cached, nil
 	}
 
 	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get("https://raw.githubusercontent.com/ddev/ddev/main/pkg/nodeps/php_values.go")
+	resp, err := client.Get("https://endoflife.date/api/v1/products/php/")
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch PHP versions from ddev source: %w", err)
+		return nil, fmt.Errorf("failed to fetch PHP versions from endoflife.date: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
 
-	// The version numbers are declared as named consts (PHP83 = "8.3") and
-	// referenced by name inside ValidPHPVersions, not as literal strings in
-	// the map itself — so just pull every quoted "X.Y" version string out of
-	// the whole file and dedupe, rather than trying to isolate the map.
-	verRe := regexp.MustCompile(`"(\d+\.\d+)"`)
-	matches := verRe.FindAllStringSubmatch(string(body), -1)
-	if len(matches) == 0 {
-		return nil, fmt.Errorf("no PHP versions parsed from ddev source — format may have changed")
+	var parsed struct {
+		Result struct {
+			Releases []struct {
+				Name string `json:"name"`
+			} `json:"releases"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		return nil, fmt.Errorf("failed to parse endoflife.date response: %w", err)
+	}
+	if len(parsed.Result.Releases) == 0 {
+		return nil, fmt.Errorf("no PHP versions found in endoflife.date response — format may have changed")
 	}
 
-	seen := map[string]bool{}
 	var versions []string
-	for _, m := range matches {
-		v := m[1]
-		if !seen[v] {
-			seen[v] = true
-			versions = append(versions, v)
+	for _, r := range parsed.Result.Releases {
+		if r.Name != "" {
+			versions = append(versions, r.Name)
 		}
+	}
+	if len(versions) == 0 {
+		return nil, fmt.Errorf("no usable PHP version entries in endoflife.date response — format may have changed")
 	}
 
 	// Latest first, overall.
@@ -82,7 +94,7 @@ func PHP() ([]string, error) {
 	})
 
 	// Show the 3 most recent versions of the current major, plus the 2
-	// most recent versions of the previous major (e.g. 8.4/8.3/8.2, 7.4/7.3).
+	// most recent versions of the previous major.
 	versions = latestNPerMajor(versions, []int{3, 2})
 
 	writeCache("php.txt", versions)
@@ -208,7 +220,15 @@ func ClearCache() error {
 }
 
 // Run handles the `wpdev versions` command.
-func Run(args []string) error {
+// Environment is the one thing this package needs from whatever engine
+// is in use — declared here, by the caller, per Go convention. Without
+// this, `wpdev versions list` would show every PHP version that exists
+// upstream, including ones the active engine can't actually build.
+type Environment interface {
+	SupportedPHPVersions() ([]string, error)
+}
+
+func Run(args []string, env Environment) error {
 	if len(args) == 0 {
 		printVersionsUsage()
 		return nil
@@ -216,7 +236,7 @@ func Run(args []string) error {
 
 	switch args[0] {
 	case "list":
-		return list(args[1:])
+		return list(args[1:], env)
 	case "clear-cache":
 		if err := ClearCache(); err != nil {
 			return err
@@ -237,6 +257,9 @@ func printVersionsUsage() {
 		"Subcommands:",
 		"  list [--json]  show available PHP/WordPress/DB/webserver options",
 		"  clear-cache    wipe the cached PHP/WordPress version lists so the next 'list' re-fetches",
+		"",
+		"PHP versions shown are the intersection of what currently exists",
+		"upstream and what the active engine can actually build.",
 	)
 }
 
@@ -248,7 +271,7 @@ type versionsJSON struct {
 	Webserver []string `json:"webserver"`
 }
 
-func list(args []string) error {
+func list(args []string, env Environment) error {
 	asJSON := false
 	for _, a := range args {
 		if a == "--json" {
@@ -256,7 +279,7 @@ func list(args []string) error {
 		}
 	}
 
-	php, err := PHP()
+	php, err := buildablePHP(env)
 	if err != nil {
 		return err
 	}
@@ -286,7 +309,40 @@ func list(args []string) error {
 	return nil
 }
 
-// versionLess compares two "MAJOR.MINOR"-style version strings numerically.
+// buildablePHP intersects PHP() (what exists upstream) with
+// env.SupportedPHPVersions() (what the active engine can build) —
+// mirrors internal/site's buildablePHPOptions, kept separate since that
+// one lives in a different package with its own Environment interface;
+// duplicating a ~10-line intersection is cheaper than introducing a
+// shared dependency between the two for it.
+func buildablePHP(env Environment) ([]string, error) {
+	candidates, err := PHP()
+	if err != nil {
+		return nil, err
+	}
+	supported, err := env.SupportedPHPVersions()
+	if err != nil {
+		return nil, err
+	}
+	supportedSet := make(map[string]bool, len(supported))
+	for _, v := range supported {
+		supportedSet[v] = true
+	}
+	var result []string
+	for _, v := range candidates {
+		if supportedSet[v] {
+			result = append(result, v)
+		}
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("no PHP versions are both current upstream and supported by this environment — try 'wpdev versions clear-cache' if this seems wrong")
+	}
+	return result, nil
+}
+
+// versionLess compares two "MAJOR.MINOR"-style version strings numerically
+// across an arbitrary number of dot-separated segments, e.g. "8.10" sorts
+// after "8.9", and "6.4.3" compares correctly against "6.4".
 func versionLess(a, b string) bool {
 	pa := strings.Split(a, ".")
 	pb := strings.Split(b, ".")

@@ -126,7 +126,7 @@ wpdev versions list [--json]
 wpdev versions clear-cache
 ```
 
-`list` pulls current PHP versions from DDEV itself and current WordPress versions from wordpress.org, caching them locally for a day. PHP shows the latest 3 versions of the current major plus the latest 2 of the previous major; WordPress shows the latest 6. `clear-cache` wipes that cache so the next call re-fetches from the network.
+`list` shows PHP versions that both currently exist upstream (sourced from [endoflife.date](https://endoflife.date/php)) and that the active engine can actually build (ddev's own supported-version list) — the intersection of the two, so it never offers something `site create`/`site update` can't back up. WordPress versions come from wordpress.org directly. Both are cached locally for a day. PHP shows the latest 3 versions of the current major plus the latest 2 of the previous major; WordPress shows the latest 6. `clear-cache` wipes that cache so the next call re-fetches from the network.
 
 **Shell completion:**
 

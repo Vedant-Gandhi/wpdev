@@ -150,6 +150,11 @@ func clone(args []string, env Environment) error {
 	return nil
 }
 
+// copyDir copies the contents of src into dst (which must already exist)
+// via `cp -a`, preserving permissions and symlinks. wpdev already assumes
+// standard host tools like tar/curl are available elsewhere (install.sh
+// requires them too), so shelling out here rather than hand-rolling a
+// recursive copy in Go keeps this consistent with the rest of the codebase.
 func copyDir(src, dst string) error {
 	cmd := exec.Command("cp", "-a", src+"/.", dst)
 	cmd.Stdout = os.Stdout
