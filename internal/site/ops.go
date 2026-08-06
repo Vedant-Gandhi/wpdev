@@ -11,9 +11,7 @@ import (
 	"wpdev/internal/validate"
 )
 
-// siteJSON is site list --json's per-site shape. Mirrors what
-// printSiteInfo shows in text form, so the two stay in sync by
-// construction rather than by remembering to update both.
+// siteJSON is site list --json's per-site shape.
 type siteJSON struct {
 	Slug          string `json:"slug"`
 	Status        string `json:"status"`
@@ -28,6 +26,7 @@ type siteJSON struct {
 	ElasticURL    string `json:"elasticsearch_url,omitempty"`
 	XDebug        bool   `json:"xdebug"`
 	MediaProxy    string `json:"media_proxy,omitempty"`
+	LoginURL      string `json:"login_url,omitempty"`
 	HasMeta       bool   `json:"has_meta"`
 }
 
@@ -63,24 +62,16 @@ func list(args []string, env Environment) error {
 		}
 		found = true
 
-		var describeRaw struct {
-			Raw struct {
-				Status       string `json:"status"`
-				MailpitURL   string `json:"mailpit_url"`
-				MailpitHTTPS string `json:"mailpit_https_url"`
-			} `json:"raw"`
-		}
 		status := "unknown"
-		if out, err := env.Describe(dir); err == nil {
-			if json.Unmarshal([]byte(out), &describeRaw) == nil {
-				status = describeRaw.Raw.Status
-			}
+		ddevStatus, statusErr := env.Status(dir)
+		if statusErr == nil {
+			status = ddevStatus.Status
 		}
 
 		if !asJSON {
 			fmt.Printf("── %s (%s) ──\n", slug, status)
 			if m, err := loadMeta(dir); err == nil {
-				printSiteInfo(dir, *m, env)
+				printSiteInfoWithStatus(dir, *m, env, ddevStatus, statusErr)
 			} else {
 				fmt.Println("  (no saved credentials — site may have been created outside wpdev)")
 			}
@@ -89,16 +80,12 @@ func list(args []string, env Environment) error {
 		}
 
 		rec := siteJSON{
-			Slug:      slug,
-			Status:    status,
-			Directory: dir,
-			URL:       fmt.Sprintf("https://%s.ddev.site", slug),
-			AdminURL:  fmt.Sprintf("https://%s.ddev.site/wp-admin", slug),
-		}
-		if describeRaw.Raw.MailpitHTTPS != "" {
-			rec.MailpitURL = describeRaw.Raw.MailpitHTTPS
-		} else {
-			rec.MailpitURL = describeRaw.Raw.MailpitURL
+			Slug:       slug,
+			Status:     status,
+			Directory:  dir,
+			URL:        fmt.Sprintf("https://%s.ddev.site", slug),
+			AdminURL:   fmt.Sprintf("https://%s.ddev.site/wp-admin", slug),
+			MailpitURL: ddevStatus.MailpitURL,
 		}
 		if m, err := loadMeta(dir); err == nil {
 			rec.HasMeta = true
@@ -115,6 +102,13 @@ func list(args []string, env Environment) error {
 			if m.Elasticsearch {
 				rec.ElasticURL = fmt.Sprintf("https://%s.ddev.site:9200", slug)
 			}
+			if ddevStatus.Status == "running" {
+				if url, err := generateLoginURL(slug, dir, m.AdminUser, env); err == nil {
+					rec.LoginURL = url
+				}
+			}
+			// Not running — skip login URL generation entirely rather
+			// than attempting a wp-cli call against a stopped container.
 		}
 		records = append(records, rec)
 	}

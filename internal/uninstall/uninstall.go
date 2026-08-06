@@ -1,4 +1,3 @@
-// Package uninstall implements `wpdev uninstall`.
 package uninstall
 
 import (

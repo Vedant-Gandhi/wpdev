@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"wpdev/internal/cache"
 	"wpdev/internal/completion"
 	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
@@ -51,27 +52,24 @@ func usage(commands []command) {
 }
 
 func main() {
-	env := ddev.New()
+	c := cache.NewFileCache(cache.DefaultDir())
 
-	err := preflight.CheckSuitableEnv()
+	env := ddev.New(c)
+	v := versions.NewVersions(c)
 
-	// We are preventing if current env is suitable for running or not.
-	if err != nil {
+	if err := preflight.CheckSuitableEnv(); err != nil {
 		fmt.Fprintln(os.Stderr, output.Error("%v", err))
 		os.Exit(1)
 	}
-	err = preflight.CheckConflict()
-
-	if err != nil {
-		output.Warn("%v", err)
-	}
+	preflight.CheckConflict()
 
 	commands := []command{
 		{"site", "Manage WordPress sites (create, list, start, stop, delete, ssh, exec, wp, login, db, media-proxy, clone, update, snapshot)",
-			func(args []string) error { return site.Run(args, env) }},
+			func(args []string) error { return site.Run(args, env, v) }},
 		{"service", "Manage add-on services (redis, elasticsearch)",
 			func(args []string) error { return service.Run(args, env) }},
-		{"versions", "Show available PHP/WordPress/DB versions (list, clear-cache)", versions.Run},
+		{"versions", "Show available PHP/WordPress/DB versions (list, clear-cache)",
+			func(args []string) error { return v.Run(args, env) }},
 		{"completion", "Generate a shell completion script (bash, zsh)", completion.Run},
 		{"uninstall", "Uninstall wpdev (use --purge to also remove ~/wpdev-sites and ~/.wpdev)",
 			func(args []string) error { return uninstall.Run(args, env) }},

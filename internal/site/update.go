@@ -7,7 +7,6 @@ import (
 	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
 	"wpdev/internal/validate"
-	"wpdev/internal/versions"
 )
 
 func printUpdateUsage() {
@@ -25,7 +24,7 @@ func printUpdateUsage() {
 	)
 }
 
-func update(args []string, env Environment) error {
+func update(args []string, env Environment, v Versions) error {
 	var slug, php, wp string
 	i := 0
 	for i < len(args) {
@@ -63,7 +62,7 @@ func update(args []string, env Environment) error {
 	}
 
 	if php != "" {
-		phpOpts, err := buildablePHPOptions(env)
+		phpOpts, err := buildablePHPOptions(env, v)
 		if err != nil {
 			return err
 		}
@@ -72,7 +71,7 @@ func update(args []string, env Environment) error {
 		}
 	}
 	if wp != "" {
-		wpOpts, err := versions.WordPress()
+		wpOpts, err := v.WordPress()
 		if err != nil {
 			return err
 		}
@@ -82,14 +81,17 @@ func update(args []string, env Environment) error {
 	}
 
 	if php != "" {
-		cfg, err := currentDdevConfig(dir, env)
+		cfg, err := env.Status(dir)
 		if err != nil {
 			return err
 		}
-		if php == cfg.PHP {
+		if cfg.Webserver == "" || cfg.Database == "" {
+			return fmt.Errorf("could not determine %q's current database/webserver config from ddev — is it running?", slug)
+		}
+		if php == cfg.PHPVersion {
 			fmt.Printf("Already on PHP %s, nothing to do.\n", php)
 		} else {
-			fmt.Printf("Updating PHP %s -> %s...\n", cfg.PHP, php)
+			fmt.Printf("Updating PHP %s -> %s...\n", cfg.PHPVersion, php)
 			// db/webserver/xdebug passed through unchanged — Configure
 			// takes the full set every time, so this only actually
 			// changes what we explicitly override here.
@@ -98,7 +100,7 @@ func update(args []string, env Environment) error {
 				PHPVersion:    php,
 				WebserverType: cfg.Webserver,
 				Database:      cfg.Database,
-				XDebugEnabled: cfg.XDebug,
+				XDebugEnabled: cfg.XDebugEnabled,
 			}); err != nil {
 				return err
 			}

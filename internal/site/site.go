@@ -13,11 +13,6 @@ import (
 	"wpdev/internal/output"
 )
 
-// Environment is what this package needs from whatever dev-tooling backend
-// is actually running the project. Declared here, by the caller, per Go
-// convention — not by the package that implements it (internal/engine/ddev). Only
-// ddev is implemented today; a second implementation just needs to satisfy
-// this same shape, no changes required here.
 type Environment interface {
 	Configure(dir string, opts ddev.ConfigureOptions) error
 	Start(dir string) error
@@ -32,23 +27,19 @@ type Environment interface {
 	ExportDB(dir, dest string) error
 	AddOn(dir, name string) error
 	RemoveAddOn(dir, name string) error
-	Describe(dir string) (string, error)
-	// SupportedPHPVersions reports which PHP versions this engine can
-	// actually build — separate from versions.PHP(), which reports
-	// which PHP versions exist upstream. Callers building a picker
-	// should intersect the two.
+	Status(dir string) (ddev.SiteStatus, error)
 	SupportedPHPVersions() ([]string, error)
 }
 
-// meta is what we persist per-site so `site list` can show credentials
-// and service URLs again later without re-deriving anything.
-//
-// Deliberately does NOT include PHP/WP/DB/webserver version — those are
-// either facts ddev already tracks (PHP/DB/webserver, readable live via
-// Describe) or facts nothing but wp-cli can know accurately (WordPress
-// version, since it can change via `wp core update` outside wpdev
-// entirely). Caching either would go stale silently; querying live never
-// does.
+// Versions is what this package needs from wherever version data comes from.
+type Versions interface {
+	PHP() ([]string, error)
+	WordPress() ([]string, error)
+	DB() []string
+	Webserver() []string
+}
+
+// meta is what we persist per-site so `site list` can show credentials and service URLs again later without re-deriving anything.
 type meta struct {
 	Slug          string    `json:"slug"`
 	Title         string    `json:"title"`
@@ -110,7 +101,7 @@ func loadMeta(dir string) (*meta, error) {
 // Run dispatches `wpdev site <subcommand>`. env is supplied by the
 // caller (main), which owns constructing the concrete implementation —
 // this package only ever touches it through the Environment interface.
-func Run(args []string, env Environment) error {
+func Run(args []string, env Environment, v Versions) error {
 	if len(args) == 0 {
 		printSiteUsage()
 		return nil
@@ -118,7 +109,7 @@ func Run(args []string, env Environment) error {
 	sub, rest := args[0], args[1:]
 	switch sub {
 	case "create":
-		return create(rest, env)
+		return create(rest, env, v)
 	case "list":
 		return list(rest, env)
 	case "start":
@@ -139,10 +130,12 @@ func Run(args []string, env Environment) error {
 		return dbCmd(rest, env)
 	case "media-proxy":
 		return mediaProxyCmd(rest)
+	case "repair":
+		return repair(rest)
 	case "clone":
 		return clone(rest, env)
 	case "update":
-		return update(rest, env)
+		return update(rest, env, v)
 	case "snapshot":
 		return snapshotCmd(rest, env)
 	default:
@@ -168,6 +161,7 @@ func printSiteUsage() {
 		"  login <slug> [--user <name>]        generate a one-time login link",
 		"  db import|export <slug> ...         import or export the database",
 		"  media-proxy set|show|remove <slug>  manage the missing-uploads proxy",
+		"  repair <slug>                       re-write wpdev's generated mu-plugins for the site",
 		"  clone <slug> <new-slug>             duplicate a site's files, database, and settings",
 		"  update <slug> [--php V] [--wp V]    change PHP/WordPress version on an existing site",
 		"  snapshot create|list|restore|delete <slug> ...   local DB+uploads snapshots",
@@ -178,7 +172,17 @@ func printSiteUsage() {
 
 // printSiteInfo prints the site URL, mailpit/phpMyAdmin URLs, and admin
 // credentials right after creation, and is reused by `site list` per-site.
+// printSiteInfo fetches status itself before printing — used by
+// create(), which doesn't have one lying around already. Callers that
+// already fetched a status (list()'s text path) should call
+// printSiteInfoWithStatus directly instead, to avoid a second
+// env.Status() round-trip for the same site.
 func printSiteInfo(dir string, m meta, env Environment) {
+	status, statusErr := env.Status(dir)
+	printSiteInfoWithStatus(dir, m, env, status, statusErr)
+}
+
+func printSiteInfoWithStatus(dir string, m meta, env Environment, status ddev.SiteStatus, statusErr error) {
 	fmt.Println()
 	output.Success("site %q ready", m.Slug)
 	fmt.Printf("  Directory:   %s\n", dir)
@@ -187,21 +191,20 @@ func printSiteInfo(dir string, m meta, env Environment) {
 	fmt.Printf("  Login:       %s / %s\n", m.AdminUser, m.AdminPassword)
 	fmt.Printf("  Email:       %s\n", m.AdminEmail)
 
-	if out, err := env.Describe(dir); err == nil {
-		var parsed struct {
-			Raw struct {
-				MailpitURL    string `json:"mailpit_url"`
-				MailpitHTTPS  string `json:"mailpit_https_url"`
-				PHPMyAdminURL string `json:"dbinfo,omitempty"`
-			} `json:"raw"`
+	if statusErr == nil && status.Status == "running" {
+		if loginURL, err := generateLoginURL(m.Slug, dir, m.AdminUser, env); err == nil {
+			fmt.Printf("  Login URL:   %s\n", loginURL)
+		} else {
+			output.Warn("could not generate login URL: %v", err)
 		}
-		if json.Unmarshal([]byte(out), &parsed) == nil {
-			if parsed.Raw.MailpitHTTPS != "" {
-				fmt.Printf("  Mailpit:     %s\n", parsed.Raw.MailpitHTTPS)
-			} else if parsed.Raw.MailpitURL != "" {
-				fmt.Printf("  Mailpit:     %s\n", parsed.Raw.MailpitURL)
-			}
-		}
+	}
+	// Site isn't running (or status couldn't be determined) — skip the
+	// login URL entirely rather than attempting a wp-cli call that
+	// needs a live container. Not worth a warning: a stopped site not
+	// having a fresh login link is expected, not an error.
+
+	if statusErr == nil && status.MailpitURL != "" {
+		fmt.Printf("  Mailpit:     %s\n", status.MailpitURL)
 	}
 	if m.PHPMyAdmin {
 		fmt.Printf("  phpMyAdmin:  https://%s.ddev.site:8037\n", m.Slug)

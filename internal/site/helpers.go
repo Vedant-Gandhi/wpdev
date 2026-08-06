@@ -7,7 +7,6 @@ import (
 
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
-	"wpdev/internal/versions"
 )
 
 func boolPtr(b bool) *bool { return &b }
@@ -47,13 +46,13 @@ func resolve(current, label string, opts []string, yes bool, defaultVal string) 
 }
 
 // buildablePHPOptions returns the PHP versions that both currently exist
-// upstream (versions.PHP(), sourced from endoflife.date — engine-agnostic)
+// upstream (ver.PHP(), sourced from endoflife.date — engine-agnostic)
 // and that env can actually build (env.SupportedPHPVersions() — ddev's
 // own knowledge today, a different engine's own knowledge later). The
 // intersection is what's safe to offer in a picker or validate a --php
-// flag against; order follows versions.PHP()'s latest-first ordering.
-func buildablePHPOptions(env Environment) ([]string, error) {
-	candidates, err := versions.PHP()
+// flag against; order follows ver.PHP()'s latest-first ordering.
+func buildablePHPOptions(env Environment, ver Versions) ([]string, error) {
+	candidates, err := ver.PHP()
 	if err != nil {
 		return nil, err
 	}

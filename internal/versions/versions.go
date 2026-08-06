@@ -4,56 +4,30 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"wpdev/internal/cache"
 	"wpdev/internal/output"
 )
 
-func cacheDir() string {
-	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, ".wpdev", "cache")
-	os.MkdirAll(dir, 0o700)
-	return dir
+// Provides versions for WordPress and PHP
+type Versions struct {
+	cache cache.Cache
 }
 
-func readCache(name string, maxAge time.Duration) ([]string, bool) {
-	path := filepath.Join(cacheDir(), name)
-	info, err := os.Stat(path)
-	if err != nil || time.Since(info.ModTime()) > maxAge {
-		return nil, false
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, false
-	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	return lines, len(lines) > 0
+func NewVersions(c cache.Cache) *Versions {
+	return &Versions{cache: c}
 }
 
-func writeCache(name string, lines []string) {
-	path := filepath.Join(cacheDir(), name)
-	os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600)
-}
-
-// PHP scrapes ddev's own validator error message for the supported PHP
 // PHP returns the set of PHP versions that currently exist upstream,
 // latest-first: the 3 most recent patch-less versions of the current
 // major, plus the 2 most recent of the previous major (e.g.
-// 8.5/8.4/8.3, 7.4/7.3). Sourced from endoflife.date — this is
-// deliberately engine-agnostic: it answers "what PHP versions exist,"
-// not "what can ddev build." Whether a given engine (ddev today,
-// something else later) can actually build a given version is a
-// separate question, answered by that engine's own
-// SupportedPHPVersions() — see internal/engine/ddev for ddev's version
-// of that. Callers wanting a buildable list should intersect this with
-// the engine's supported set, not use this alone.
-func PHP() ([]string, error) {
-	if cached, ok := readCache("php.txt", 24*time.Hour); ok {
+// 8.5/8.4/8.3, 7.4/7.3).
+func (v *Versions) PHP() ([]string, error) {
+	if cached, ok := v.cache.Get("php", 24*time.Hour); ok {
 		return cached, nil
 	}
 
@@ -97,7 +71,9 @@ func PHP() ([]string, error) {
 	// most recent versions of the previous major.
 	versions = latestNPerMajor(versions, []int{3, 2})
 
-	writeCache("php.txt", versions)
+	if err := v.cache.Set("php", versions); err != nil {
+		output.Warn("could not write versions cache: %v", err)
+	}
 	return versions, nil
 }
 
@@ -131,8 +107,8 @@ func latestNPerMajor(versions []string, counts []int) []string {
 
 // WordPress returns the 6 most recent versions from WordPress.org's
 // stable-check API, latest first.
-func WordPress() ([]string, error) {
-	if cached, ok := readCache("wp.txt", 24*time.Hour); ok {
+func (v *Versions) WordPress() ([]string, error) {
+	if cached, ok := v.cache.Get("wp", 24*time.Hour); ok {
 		return cached, nil
 	}
 	client := &http.Client{Timeout: 10 * time.Second}
@@ -182,44 +158,32 @@ func WordPress() ([]string, error) {
 		versions[i], versions[j] = versions[j], versions[i]
 	}
 
-	writeCache("wp.txt", versions)
+	if err := v.cache.Set("wp", versions); err != nil {
+		output.Warn("could not write versions cache: %v", err)
+	}
 	return versions, nil
 }
 
-func DB() []string {
+func (v *Versions) DB() []string {
 	return []string{"mysql:8.0", "mysql:5.7", "mariadb:10.11", "mariadb:10.4"}
 }
 
-func Webserver() []string {
+func (v *Versions) Webserver() []string {
 	return []string{"nginx-fpm", "apache-fpm"}
 }
 
-// ClearCache removes the cached php.txt/wp.txt files so the next call to
-// PHP() or WordPress() re-fetches from the network.
-func ClearCache() error {
-	dir := cacheDir()
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("failed to read cache dir: %w", err)
+// ClearCache removes the cached PHP/WordPress version lists so the next
+// call to PHP() or WordPress() re-fetches from the network.
+func (v *Versions) ClearCache() error {
+	if err := v.cache.Delete("php"); err != nil {
+		return err
 	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if name == "php.txt" || name == "wp.txt" {
-			if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("failed to remove %s: %w", name, err)
-			}
-		}
+	if err := v.cache.Delete("wp"); err != nil {
+		return err
 	}
 	return nil
 }
 
-// Run handles the `wpdev versions` command.
 // Environment is the one thing this package needs from whatever engine
 // is in use — declared here, by the caller, per Go convention. Without
 // this, `wpdev versions list` would show every PHP version that exists
@@ -228,7 +192,8 @@ type Environment interface {
 	SupportedPHPVersions() ([]string, error)
 }
 
-func Run(args []string, env Environment) error {
+// Run handles the `wpdev versions` command.
+func (v *Versions) Run(args []string, env Environment) error {
 	if len(args) == 0 {
 		printVersionsUsage()
 		return nil
@@ -236,9 +201,9 @@ func Run(args []string, env Environment) error {
 
 	switch args[0] {
 	case "list":
-		return list(args[1:], env)
+		return v.list(args[1:], env)
 	case "clear-cache":
-		if err := ClearCache(); err != nil {
+		if err := v.ClearCache(); err != nil {
 			return err
 		}
 		output.Success("versions cache cleared")
@@ -271,7 +236,7 @@ type versionsJSON struct {
 	Webserver []string `json:"webserver"`
 }
 
-func list(args []string, env Environment) error {
+func (v *Versions) list(args []string, env Environment) error {
 	asJSON := false
 	for _, a := range args {
 		if a == "--json" {
@@ -279,11 +244,11 @@ func list(args []string, env Environment) error {
 		}
 	}
 
-	php, err := buildablePHP(env)
+	php, err := v.buildablePHP(env)
 	if err != nil {
 		return err
 	}
-	wp, err := WordPress()
+	wp, err := v.WordPress()
 	if err != nil {
 		return err
 	}
@@ -292,8 +257,8 @@ func list(args []string, env Environment) error {
 		data, err := json.MarshalIndent(versionsJSON{
 			PHP:       php,
 			WordPress: wp,
-			Database:  DB(),
-			Webserver: Webserver(),
+			Database:  v.DB(),
+			Webserver: v.Webserver(),
 		}, "", "  ")
 		if err != nil {
 			return err
@@ -304,19 +269,15 @@ func list(args []string, env Environment) error {
 
 	fmt.Println("PHP:", strings.Join(php, ", "))
 	fmt.Println("WordPress:", strings.Join(wp, ", "))
-	fmt.Println("Database:", strings.Join(DB(), ", "))
-	fmt.Println("Webserver:", strings.Join(Webserver(), ", "))
+	fmt.Println("Database:", strings.Join(v.DB(), ", "))
+	fmt.Println("Webserver:", strings.Join(v.Webserver(), ", "))
 	return nil
 }
 
 // buildablePHP intersects PHP() (what exists upstream) with
-// env.SupportedPHPVersions() (what the active engine can build) —
-// mirrors internal/site's buildablePHPOptions, kept separate since that
-// one lives in a different package with its own Environment interface;
-// duplicating a ~10-line intersection is cheaper than introducing a
-// shared dependency between the two for it.
-func buildablePHP(env Environment) ([]string, error) {
-	candidates, err := PHP()
+// env.SupportedPHPVersions() (what the active engine can build).
+func (v *Versions) buildablePHP(env Environment) ([]string, error) {
+	candidates, err := v.PHP()
 	if err != nil {
 		return nil, err
 	}
@@ -325,13 +286,13 @@ func buildablePHP(env Environment) ([]string, error) {
 		return nil, err
 	}
 	supportedSet := make(map[string]bool, len(supported))
-	for _, v := range supported {
-		supportedSet[v] = true
+	for _, s := range supported {
+		supportedSet[s] = true
 	}
 	var result []string
-	for _, v := range candidates {
-		if supportedSet[v] {
-			result = append(result, v)
+	for _, c := range candidates {
+		if supportedSet[c] {
+			result = append(result, c)
 		}
 	}
 	if len(result) == 0 {

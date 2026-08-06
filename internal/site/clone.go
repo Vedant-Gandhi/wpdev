@@ -81,18 +81,21 @@ func clone(args []string, env Environment) error {
 	}
 
 	fmt.Printf("Reading %q's current config...\n", srcSlug)
-	srcCfg, err := currentDdevConfig(srcDir, env)
+	srcCfg, err := env.Status(srcDir)
 	if err != nil {
 		return err
+	}
+	if srcCfg.PHPVersion == "" || srcCfg.Webserver == "" || srcCfg.Database == "" {
+		return fmt.Errorf("could not determine %q's current PHP/database/webserver config from ddev — is it running?", srcSlug)
 	}
 
 	fmt.Printf("Configuring %q...\n", newSlug)
 	if err := env.Configure(newDir, ddev.ConfigureOptions{
 		ProjectName:   newSlug,
-		PHPVersion:    srcCfg.PHP,
+		PHPVersion:    srcCfg.PHPVersion,
 		WebserverType: srcCfg.Webserver,
 		Database:      srcCfg.Database,
-		XDebugEnabled: srcCfg.XDebug,
+		XDebugEnabled: srcCfg.XDebugEnabled,
 	}); err != nil {
 		return err
 	}
@@ -150,11 +153,7 @@ func clone(args []string, env Environment) error {
 	return nil
 }
 
-// copyDir copies the contents of src into dst (which must already exist)
-// via `cp -a`, preserving permissions and symlinks. wpdev already assumes
-// standard host tools like tar/curl are available elsewhere (install.sh
-// requires them too), so shelling out here rather than hand-rolling a
-// recursive copy in Go keeps this consistent with the rest of the codebase.
+// copyDir copies the contents of src into dst
 func copyDir(src, dst string) error {
 	cmd := exec.Command("cp", "-a", src+"/.", dst)
 	cmd.Stdout = os.Stdout
