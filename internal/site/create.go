@@ -25,8 +25,8 @@ func printCreateUsage() {
 		"  --wp <version>                  WordPress version",
 		"  --db <type:version>             e.g. mysql:8.0, mariadb:10.11",
 		"  --webserver <nginx-fpm|apache-fpm>",
-		"  --admin-user <name>             default: admin",
-		"  --admin-email <email>           default: admin@<slug>.ddev.site",
+		"  --admin-user <name>             default: wpdev",
+		"  --admin-email <email>           default: wpdev@<slug>.ddev.site",
 		"  --admin-password <pass>         default: randomly generated",
 		"  --media-proxy <url>             production domain to fall back to for missing uploads",
 		"  --elasticsearch / --no-elasticsearch    default: no",
@@ -188,7 +188,7 @@ func create(args []string, env Environment, v Versions) error {
 		adminUser = "wpdev"
 	}
 	if adminEmail == "" {
-		adminEmail = "admin@" + slug + ".ddev.site"
+		adminEmail = "wpdev@" + slug + ".ddev.site"
 	}
 	if adminPass == "" {
 		adminPass = generatePassword(16)

@@ -2,10 +2,6 @@ version: 2
 
 project_name: wpdev
 
-before:
-  hooks:
-    - go mod tidy
-
 builds:
   - id: wpdev
     main: .
@@ -19,12 +15,11 @@ builds:
       - amd64
       - arm64
     ldflags:
-      - -s -w -X main.version={{ .Version }} -X main.commit={{ .Commit }}
+      - -s -w
 
 archives:
   - id: wpdev
     formats: [tar.gz]
-    # Matches what install.sh expects: wpdev_<os>_<arch>.tar.gz
     name_template: >-
       {{ .ProjectName }}_{{ .Os }}_{{ .Arch }}
     files:
@@ -34,8 +29,7 @@ archives:
 checksum:
   name_template: "checksums.txt"
 
-# TODO: replace with your actual GitHub owner/repo — this must match
-# GH_REPO in install.sh.
+# install.sh verifies each downloaded archive against this file
 release:
   github:
     owner: Vedant-Gandhi
