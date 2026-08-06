@@ -10,6 +10,14 @@ _wpdev_site_slugs() {
 	compgen -W "$(command ls -1 "$dir" 2>/dev/null)" -- "$1"
 }
 
+_wpdev_snapshot_names() {
+	local slug="$1" cur="$2"
+	[[ -n "$slug" ]] || return
+	local dir="$HOME/.wpdev/snapshots/$slug"
+	[[ -d "$dir" ]] || return
+	compgen -W "$(command ls -1 "$dir" 2>/dev/null)" -- "$cur"
+}
+
 # Flags whose *value* has a fixed, completable set of options.
 _wpdev_flag_value_options() {
 	case "$1" in
@@ -38,16 +46,18 @@ _wpdev_completions() {
 	prev="${COMP_WORDS[COMP_CWORD-1]}"
 
 	local top_cmds="site service versions completion uninstall help"
-	local site_subs="create list start stop delete ssh exec wp login db media-proxy"
+	local site_subs="create list start stop delete ssh exec wp login db media-proxy clone update snapshot repair"
 	local service_subs="add remove"
 	local versions_subs="list clear-cache"
 	local db_subs="import export"
 	local mediaproxy_subs="set show remove"
+	local snapshot_subs="create list restore delete"
 	local completion_subs="bash zsh"
 	local create_flags="--php --wp --db --webserver --title --admin-user --admin-email --admin-password --media-proxy --elasticsearch --no-elasticsearch --redis --no-redis --phpmyadmin --no-phpmyadmin --xdebug --no-xdebug -y --yes"
 	local delete_flags="--force -f"
 	local login_flags="--user"
 	local db_import_flags="--search-replace"
+	local update_flags="--php --wp"
 	local service_flags="--service"
 	local uninstall_flags="--purge"
 
@@ -80,6 +90,10 @@ _wpdev_completions() {
 					;;
 				login)
 					COMPREPLY=( $(compgen -W "$login_flags" -- "$cur") )
+					return
+					;;
+				update)
+					COMPREPLY=( $(compgen -W "$update_flags" -- "$cur") )
 					return
 					;;
 			esac
@@ -119,12 +133,14 @@ _wpdev_completions() {
 			case "${COMP_WORDS[1]}" in
 				site)
 					case "${COMP_WORDS[2]}" in
-						start|stop|delete|ssh|exec|wp|login)
+						start|stop|delete|ssh|exec|wp|login|clone|update|repair)
 							COMPREPLY=( $(_wpdev_site_slugs "$cur") ) ;;
 						db)
 							COMPREPLY=( $(compgen -W "$db_subs" -- "$cur") ) ;;
 						media-proxy)
 							COMPREPLY=( $(compgen -W "$mediaproxy_subs" -- "$cur") ) ;;
+						snapshot)
+							COMPREPLY=( $(compgen -W "$snapshot_subs" -- "$cur") ) ;;
 						create)
 							COMPREPLY=( $(compgen -W "$create_flags" -- "$cur") ) ;;
 					esac
@@ -140,8 +156,18 @@ _wpdev_completions() {
 		4)
 			if [[ "${COMP_WORDS[1]}" == "site" ]]; then
 				case "${COMP_WORDS[2]}" in
-					db|media-proxy)
+					db|media-proxy|snapshot)
 						COMPREPLY=( $(_wpdev_site_slugs "$cur") ) ;;
+				esac
+			fi
+			;;
+		5)
+			# `site snapshot restore|delete <slug> <name>` — complete
+			# against that site's actual snapshot names.
+			if [[ "${COMP_WORDS[1]}" == "site" && "${COMP_WORDS[2]}" == "snapshot" ]]; then
+				case "${COMP_WORDS[3]}" in
+					restore|delete)
+						COMPREPLY=( $(_wpdev_snapshot_names "${COMP_WORDS[4]}" "$cur") ) ;;
 				esac
 			fi
 			;;

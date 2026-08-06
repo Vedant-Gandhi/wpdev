@@ -9,40 +9,190 @@ wpdev \- ddev-based WordPress development environment manager
 wpdev wraps
 .BR ddev (1)
 with a VIP-CLI-style interface for creating and managing general-purpose
-WordPress sites.
-.SH COMMANDS
+WordPress sites. Every command shown with no arguments prints its own
+usage instead of an error \(em run
+.B wpdev
+,
+.B wpdev site
+, or
+.B wpdev versions
+on their own to see what each accepts.
+.SH SITE COMMANDS
 .TP
-.B site create \fIslug\fR [--php V] [--wp V] [--db TYPE:V] [--webserver TYPE] [-y]
-Create a new site. Omitted flags are prompted for interactively.
+.B site create \fIslug\fR [\fIflags\fR]
+Create a new site. Any flag left out is prompted for interactively, in
+this order: title, PHP, WordPress, database, webserver, Elasticsearch,
+Redis, phpMyAdmin, XDebug, media proxy URL.
+.RS
 .TP
-.B site list
-List all wpdev-managed sites.
+.BI --title " text"
+Site title.
 .TP
-.B site start|stop \fIslug\fR
+.BI --php " version"
+PHP version. Offered versions are the intersection of what currently
+exists upstream and what the active engine (ddev) can build.
+.TP
+.BI --wp " version"
+WordPress version.
+.TP
+.BI --db " type:version"
+e.g. \fBmysql:8.0\fR, \fBmariadb:10.11\fR.
+.TP
+.BI --webserver " type"
+\fBnginx-fpm\fR or \fBapache-fpm\fR.
+.TP
+.BI --admin-user " name" ", " --admin-email " email" ", " --admin-password " pass"
+Admin account details. Defaults: user \fBwpdev\fR, a
+\fIslug\fR.ddev.site address, and a randomly generated password.
+.TP
+.BI --media-proxy " url"
+Production domain to redirect missing uploads to. Blank skips it.
+.TP
+.BR --elasticsearch " | " --no-elasticsearch
+Default: no.
+.TP
+.BR --redis " | " --no-redis
+Default: no.
+.TP
+.BR --phpmyadmin " | " --no-phpmyadmin
+Default: yes.
+.TP
+.BR --xdebug " | " --no-xdebug
+Default: yes.
+.TP
+.BR -y ", " --yes
+Skip all prompts, use defaults for anything not given as a flag.
+.RE
+.TP
+.B site list \fR[\fB--json\fR]
+List all wpdev-managed sites: URL, wp-admin URL, admin credentials, a
+one-time login link (only for sites that are currently running), and
+whichever of phpMyAdmin/Redis/Elasticsearch/media proxy are configured.
+With \fB--json\fR, prints the same information as a JSON array instead.
+.TP
+.B site start \fIslug\fR
+.TQ
+.B site stop \fIslug\fR
 Start or stop a site.
 .TP
-.B site delete \fIslug\fR [--force]
-Permanently delete a site. Prompts for confirmation unless --force.
+.B site delete \fIslug\fR [\fB--force\fR]
+Permanently delete a site and its database. Prompts for confirmation
+unless \fB--force\fR (or \fB-f\fR) is given.
 .TP
 .B site ssh \fIslug\fR
 Open a shell inside the site's container.
 .TP
-.B site exec \fIslug\fR -- \fIcommand\fR
-Run a command inside the container.
+.B site exec \fIslug\fR \fB--\fR \fIcommand\fR
+Run one command inside the container.
 .TP
-.B site wp \fIslug\fR -- \fIargs\fR
+.B site wp \fIslug\fR \fB--\fR \fIargs\fR
 Run wp-cli inside the container.
 .TP
-.B service add|remove \fIslug\fR [--service redis|elasticsearch]
-Manage optional services.
+.B site login \fIslug\fR [\fB--user\fR \fIusername\fR]
+Generate a one-time, passwordless login link, using wpdev's own
+mu-plugin (not any wp-cli package). Links expire after 15 minutes or on
+first use, whichever comes first, and only work against a
+\fI*.ddev.site\fR host. Defaults to the site's saved admin user.
 .TP
-.B versions
-Show cached available PHP/WordPress/DB versions.
+.B site db import \fIslug\fR \fIpath-or-url\fR [\fB--search-replace\fR \fIold,new\fR]
+Import a database dump \(em a local file path or an
+\fIhttp(s)://\fR URL (downloaded automatically). \fB--search-replace\fR
+runs \fBwp search-replace --all-tables --precise\fR immediately after
+import; both the search and replace values are required,
+comma-separated.
+.TP
+.B site db export \fIslug\fR [\fIoutput-path\fR]
+Export a site's database. Defaults to
+\fIslug\fR-\fItimestamp\fR.sql.gz in the current directory.
+.TP
+.B site media-proxy set \fIslug\fR \fIurl\fR
+.TQ
+.B site media-proxy show \fIslug\fR
+.TQ
+.B site media-proxy remove \fIslug\fR
+Manage the missing-uploads proxy: any request under
+\fI/wp-content/uploads/\fR that 404s locally is 302-redirected to the
+same path on \fIurl\fR instead. Nothing is fetched or cached; a real
+local upload is never touched, since the check is simply whether the
+file already exists on disk.
+.TP
+.B site clone \fIslug\fR \fInew-slug\fR
+Duplicate a site under a new slug: files, database, and PHP/DB/webserver/
+XDebug config (read live from ddev, not cached) are all copied over,
+along with admin credentials and add-on choices.
+.TP
+.B site update \fIslug\fR [\fB--php\fR \fIversion\fR] [\fB--wp\fR \fIversion\fR]
+Change PHP and/or WordPress version on an existing site without
+recreating it. Reads the site's current config live from ddev each
+time, so it can never drift out of sync with reality.
+.TP
+.B site snapshot create \fIslug\fR [\fIname\fR]
+.TQ
+.B site snapshot list \fIslug\fR
+.TQ
+.B site snapshot restore \fIslug\fR \fIname\fR
+.TQ
+.B site snapshot delete \fIslug\fR \fIname\fR
+Lightweight save/restore points for a site's database and
+\fIwp-content/uploads\fR, stored independently of the site directory
+under \fI~/.wpdev/snapshots/\fR. \fIname\fR defaults to a timestamp if
+omitted on create. \fBrestore\fR prompts for confirmation, since it
+overwrites the current database and uploads.
+.TP
+.B site repair \fIslug\fR
+Re-write wpdev's generated mu-plugins for a site if they're missing:
+the magic-login plugin always, and the media-proxy plugin too if one is
+configured. These files are gitignored by design (they're local dev
+tooling, not site source), so a fresh clone/checkout of a
+version-controlled \fIwp-content\fR won't have them until this runs.
+.SH SERVICE COMMANDS
+.TP
+.B service add \fIslug\fR [\fB--service\fR \fBredis\fR|\fBelasticsearch\fR]
+.TQ
+.B service remove \fIslug\fR [\fB--service\fR \fBredis\fR|\fBelasticsearch\fR]
+Add or remove an optional add-on service. Prompted interactively if
+\fB--service\fR is omitted.
+.SH VERSIONS COMMANDS
+.TP
+.B versions list \fR[\fB--json\fR]
+Show available PHP/WordPress/DB/webserver options. PHP versions are the
+intersection of what currently exists upstream (from endoflife.date)
+and what the active engine can actually build; the latest 3 versions of
+the current major plus the latest 2 of the previous major are shown.
+WordPress shows the latest 6, from wordpress.org directly. Cached
+locally for a day.
+.TP
+.B versions clear-cache
+Wipe the cached PHP/WordPress version lists so the next \fBlist\fR
+re-fetches from the network.
+.SH COMPLETION COMMANDS
+.TP
+.B completion bash
+.TQ
+.B completion zsh
+Print a shell completion script to stdout. Installed automatically by
+both install scripts; run these directly to re-source manually, e.g.
+\fBsource <(wpdev completion bash)\fR.
+.SH UNINSTALL
+.TP
+.B uninstall \fR[\fB--purge\fR]
+Remove the wpdev binary and man page. With \fB--purge\fR, also deletes
+\fI~/wpdev-sites\fR and \fI~/.wpdev\fR \(em your actual sites and their
+DDEV projects. Prompts for confirmation before purging.
+.SH ENVIRONMENT
+.TP
+.I WPDEV_SITES_ROOT
+Overrides the default site directory root (\fI~/wpdev-sites\fR).
 .SH FILES
+.TP
 .I ~/wpdev-sites/
-Site project directories.
-.br
+Site project directories, one per site, each a real DDEV project.
+.TP
 .I ~/.wpdev/cache/
-Cached version lists.
+Cached PHP/WordPress/ddev-supported-version lists.
+.TP
+.I ~/.wpdev/snapshots/\fIslug\fR/
+Database + uploads snapshots for that site.
 .SH SEE ALSO
-.BR ddev (1)
+.BR ddev (1),
+.BR wp (1)
