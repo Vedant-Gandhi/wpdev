@@ -1,0 +1,51 @@
+version: 2
+
+project_name: wpdev
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: wpdev
+    main: .
+    binary: wpdev
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .Commit }}
+
+archives:
+  - id: wpdev
+    formats: [tar.gz]
+    # Matches what install.sh expects: wpdev_<os>_<arch>.tar.gz
+    name_template: >-
+      {{ .ProjectName }}_{{ .Os }}_{{ .Arch }}
+    files:
+      - man/wpdev.1
+      - README.md
+
+checksum:
+  name_template: "checksums.txt"
+
+# TODO: replace with your actual GitHub owner/repo — this must match
+# GH_REPO in install.sh.
+release:
+  github:
+    owner: Vedant-Gandhi
+    name: wpdev
+  draft: false
+  prerelease: auto
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
