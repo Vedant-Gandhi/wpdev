@@ -75,6 +75,7 @@ wpdev site snapshot create <slug> [name]      # DB + uploads snapshot, independe
 wpdev site snapshot list <slug>
 wpdev site snapshot restore <slug> <name>
 wpdev site snapshot delete <slug> <name>
+wpdev site repair <slug>                      # re-write wpdev's generated mu-plugins if they're missing
 ```
 
 `create` flags:
@@ -98,13 +99,15 @@ Skip any flag and it'll ask you interactively, in this order: title → PHP → 
 
 `site create` and `site list` both print the site URL, wp-admin URL, admin credentials, and when enabled: phpMyAdmin, Redis, Elasticsearch URLs, and the media proxy target for that site. `site list --json` prints the same information as a JSON array instead, for scripting.
 
-`site login` generates a one-time, passwordless login link (installs `wp-cli/login-command` on first use per project).
+`site login` generates a one-time, passwordless login link using wpdev's own mu-plugin (`wp-content/mu-plugins/wpdev-magic-login.php`) rather than any wp-cli package — `wp-cli-login-command` turned out unreliable to install in practice (it's not in wp-cli's own package index, so installing by name 404s, and installing by Git URL isn't dependable in every environment either). The replacement only uses core wp-cli commands (`wp user get`, `wp eval`) that ship by default, no package install of any kind. Links expire after 15 minutes or on first use, whichever comes first, and only work on a `*.ddev.site` host — a hard safety gate in case this file ever ends up somewhere it shouldn't (see the note on mu-plugins and `.gitignore` below).
 
 `site db import` accepts either a local file path or an `http(s)://` URL (downloaded automatically). `--search-replace old,new` runs a `wp search-replace --all-tables --precise` right after import — both the search value and the replace value are required, comma-separated.
 
 `site db export` defaults to `<slug>-<timestamp>.sql.gz` in the current directory if you don't give it a path.
 
 `site media-proxy` drops a small mu-plugin into the site: any request under `/wp-content/uploads/` that 404s locally gets 302-redirected to the same path on the configured URL instead. Nothing is fetched or cached — real local uploads are never touched, since the check is just "does this file already exist on disk."
+
+Both the media-proxy and magic-login mu-plugins live under `wp-content/mu-plugins/wpdev-*.php` and are local dev tooling, not site source — wpdev adds a `.gitignore` entry for them the first time either gets written, so they won't end up committed if `wp-content` is under its own version control. That also means a fresh `git clone`/checkout of that repo won't have them. `wpdev site repair <slug>` puts them back: it always re-writes the magic-login plugin, and re-writes the media-proxy one too if that site has one configured. (`site login` also re-writes its own plugin automatically the moment it's needed again, so `repair` mainly matters if you want it back without generating a link first.)
 
 `site clone` exports the source's database, copies its files, spins up a new ddev project with the same PHP/DB/webserver/XDebug config (read live from ddev, not cached), imports the database, and rewrites site URLs in it. Admin credentials and add-on choices come along for the ride.
 

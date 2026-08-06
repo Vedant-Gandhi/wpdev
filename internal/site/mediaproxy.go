@@ -11,10 +11,11 @@ import (
 	"wpdev/internal/validate"
 )
 
-//go:embed templates/media-proxy.php
+//go:embed templates/wpdev-media-proxy.php templates/wpdev-magic-login.php
 var templatesFS embed.FS
 
-const mediaProxyFileName = "media-proxy.php"
+const mediaProxyFileName = "wpdev-media-proxy.php"
+const magicLoginFileName = "wpdev-magic-login.php"
 
 func printMediaProxyUsage() {
 	output.Usage(
@@ -156,7 +157,14 @@ func validateMediaProxyURL(url string) error {
 	return nil
 }
 
-// Drops a small MU plugin to the site.
+// writeMediaProxyPlugin drops a small mu-plugin into the site that
+// 302-redirects any request under /wp-content/uploads/ that 404s locally
+// to the same path on the remote (typically production) domain — nothing
+// is fetched, streamed, or written to disk by this site. A real local
+// upload is never touched by this — it already exists on disk, so the
+// file_exists() check short-circuits before any redirect happens. Works
+// identically under nginx-fpm and apache-fpm since it's pure PHP, no
+// webserver config needed.
 func writeMediaProxyPlugin(dir, proxyURL string) error {
 	muDir := filepath.Join(dir, "wp-content", "mu-plugins")
 	if err := os.MkdirAll(muDir, 0o755); err != nil {
@@ -171,7 +179,7 @@ func writeMediaProxyPlugin(dir, proxyURL string) error {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		return fmt.Errorf("could not write mu-plugin: %w", err)
 	}
-	return nil
+	return ensureMuPluginsGitignored(dir)
 }
 
 func removeMediaProxyPlugin(dir string) error {

@@ -1,6 +1,8 @@
 package ddev
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -9,23 +11,28 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"wpdev/internal/cache"
 )
 
-// Env drives ddev projects. Each exported method builds the equivalent
-// `ddev ...` command and runs it via the unexported run/output helpers
-// below — there's no separate low-level package for this; ddev is
-// the only thing that ever needs to shell out to ddev, so there's nothing
-// to reuse by splitting it out.
-type Env struct{}
+// Env drives ddev projects, backed by a cache.Cache instance supplied at
+// construction — this package never constructs its own cache. Exactly
+// one cache.Cache is ever constructed in the whole program, in main.go;
+// everything else, including this package, only ever receives one
+// that's already built (see the same reasoning on
+// internal/versions.Versions — same pattern, same package supplying it).
+type Env struct {
+	cache cache.Cache
+}
 
-// New returns a ddev-backed Env. Callers should accept this as whatever
-// narrow interface they actually need, not as Env itself.
-func New() Env {
-	return Env{}
+// New returns a ddev-backed Env using c for its own caching needs (right
+// now, just SupportedPHPVersions). main.go is the only caller expected
+// to build the cache.Cache passed in here.
+func New(c cache.Cache) Env {
+	return Env{cache: c}
 }
 
 // run executes a ddev subcommand in dir, streaming stdout/stderr live.
@@ -42,14 +49,32 @@ func run(dir string, args ...string) error {
 }
 
 // output executes a ddev subcommand in dir and returns combined output.
+// output executes a ddev subcommand in dir and returns stdout only —
+// deliberately NOT combined with stderr. Xdebug (and other extensions)
+// print warnings to stderr on every PHP CLI invocation when nothing's
+// listening for a debug connection; CombinedOutput() would merge that
+// noise into whatever this is meant to return, silently corrupting
+// anything that tries to parse the result (a numeric user ID, JSON from
+// `describe -j`, etc.). stderr is still captured and folded into the
+// error on failure, so nothing about real errors gets lost — only
+// successful runs are guaranteed clean.
 func output(dir string, args ...string) (string, error) {
 	if dir == "" {
 		return "", fmt.Errorf("internal error: ddev.output called with empty dir")
 	}
 	cmd := exec.Command("ddev", args...)
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err != nil {
+		if stderr.Len() > 0 {
+			return stdout.String(), fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return stdout.String(), err
+	}
+	return stdout.String(), nil
 }
 
 // ConfigureOptions is what's needed to set up a new project. Kept as a
@@ -117,19 +142,89 @@ func (Env) RemoveAddOn(dir, name string) error {
 	return run(dir, "add-on", "remove", name)
 }
 
-func (Env) Describe(dir string) (string, error) {
-	return output(dir, "describe", "-j")
+// SiteStatus is a project's current live status/config, read from ddev.
+// This is the typed answer that replaces handing callers Describe()'s
+// raw JSON and making every one of them parse ddev's field names
+// (php_version, webserver_type, dbinfo, ...) for themselves — that
+// knowledge belongs here, in the engine package, same reasoning as
+// SupportedPHPVersions().
+type SiteStatus struct {
+	Status        string
+	PHPVersion    string
+	Database      string // "type:version", e.g. "mysql:8.0"
+	Webserver     string
+	XDebugEnabled bool
+	MailpitURL    string
+}
+
+// Status queries dir's current status/config directly from ddev.
+//
+// ddev's exact JSON field names have shifted between versions before
+// (notably how database info is nested) — this tries a couple of known
+// shapes rather than assuming one, and returns a clear error instead of
+// silently returning wrong data if neither matches.
+func (Env) Status(dir string) (SiteStatus, error) {
+	out, err := output(dir, "describe", "-j")
+	if err != nil {
+		return SiteStatus{}, fmt.Errorf("could not read status from ddev (is the project running?): %w", err)
+	}
+
+	var parsed struct {
+		Raw struct {
+			Status        string `json:"status"`
+			PHPVersion    string `json:"php_version"`
+			WebserverType string `json:"webserver_type"`
+			XDebugEnabled bool   `json:"xdebug_enabled"`
+			DatabaseType  string `json:"database_type"`
+			DatabaseVer   string `json:"database_version"`
+			DBInfo        struct {
+				DatabaseType string `json:"database_type"`
+				DatabaseVer  string `json:"database_version"`
+			} `json:"dbinfo"`
+			MailpitURL   string `json:"mailpit_url"`
+			MailpitHTTPS string `json:"mailpit_https_url"`
+		} `json:"raw"`
+	}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		return SiteStatus{}, fmt.Errorf("could not parse ddev's status output: %w", err)
+	}
+
+	dbType := parsed.Raw.DatabaseType
+	dbVer := parsed.Raw.DatabaseVer
+	if dbType == "" {
+		dbType = parsed.Raw.DBInfo.DatabaseType
+	}
+	if dbVer == "" {
+		dbVer = parsed.Raw.DBInfo.DatabaseVer
+	}
+
+	status := SiteStatus{
+		Status:        parsed.Raw.Status,
+		PHPVersion:    parsed.Raw.PHPVersion,
+		Webserver:     parsed.Raw.WebserverType,
+		XDebugEnabled: parsed.Raw.XDebugEnabled,
+	}
+	if dbType != "" && dbVer != "" {
+		status.Database = dbType + ":" + dbVer
+	}
+	if parsed.Raw.MailpitHTTPS != "" {
+		status.MailpitURL = parsed.Raw.MailpitHTTPS
+	} else {
+		status.MailpitURL = parsed.Raw.MailpitURL
+	}
+
+	return status, nil
 }
 
 // SupportedPHPVersions returns the PHP versions ddev's own ddev-webserver
 // image actually ships, by reading ddev's own source of truth for that —
 // NOT a general "what PHP versions exist" answer (that's
-// versions.PHP(), sourced from endoflife.date, and it's deliberately
-// unaware of ddev). Callers wanting a buildable list should intersect
-// the two. A future non-ddev engine would implement this same method
-// with its own equivalent knowledge, however it gets it.
-func (Env) SupportedPHPVersions() ([]string, error) {
-	if cached, ok := readEngineCache("ddev-php-supported.txt", 24*time.Hour); ok {
+// versions.Versions.PHP(), sourced from endoflife.date, and it's
+// deliberately unaware of ddev). Callers wanting a buildable list should
+// intersect the two. A future non-ddev engine would implement this same
+// method with its own equivalent knowledge, however it gets it.
+func (e Env) SupportedPHPVersions() ([]string, error) {
+	if cached, ok := e.cache.Get("ddev-php-supported", 24*time.Hour); ok {
 		return cached, nil
 	}
 
@@ -149,7 +244,9 @@ func (Env) SupportedPHPVersions() ([]string, error) {
 		return nil, err
 	}
 
-	writeEngineCache("ddev-php-supported.txt", versions)
+	if err := e.cache.Set("ddev-php-supported", versions); err != nil {
+		return nil, fmt.Errorf("could not write supported-versions cache: %w", err)
+	}
 	return versions, nil
 }
 
@@ -246,35 +343,4 @@ func extractValidPHPVersions(src []byte) ([]string, error) {
 	}
 
 	return nil, fmt.Errorf("ValidPHPVersions declaration not found in ddev source — format may have changed")
-}
-
-// readEngineCache/writeEngineCache are ddev's own small file cache,
-// deliberately not shared with internal/versions' cache — this package
-// shouldn't need to know that package exists at all, same reasoning as
-// not importing it elsewhere in here. A future engine package would have
-// its own equivalent, or none at all if it doesn't need one.
-func engineCacheDir() string {
-	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, ".wpdev", "cache")
-	os.MkdirAll(dir, 0o700)
-	return dir
-}
-
-func readEngineCache(name string, maxAge time.Duration) ([]string, bool) {
-	path := filepath.Join(engineCacheDir(), name)
-	info, err := os.Stat(path)
-	if err != nil || time.Since(info.ModTime()) > maxAge {
-		return nil, false
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, false
-	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	return lines, len(lines) > 0
-}
-
-func writeEngineCache(name string, lines []string) {
-	path := filepath.Join(engineCacheDir(), name)
-	os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600)
 }

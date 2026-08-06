@@ -65,10 +65,7 @@ func dbCmd(args []string, env Environment) error {
 	}
 }
 
-// dbImport imports a database dump into a site. The source can be a local
-// file path or an http(s) URL — URLs are downloaded to a temp file first.
-// If --search-replace old,new is given, a wp search-replace is run across
-// all tables immediately after the import.
+// dbImport imports a database dump into a site. The source can be a local file path or an http(s) URL
 func dbImport(args []string, env Environment) error {
 	var slug, source, searchReplace string
 	i := 0
@@ -149,8 +146,7 @@ func dbImport(args []string, env Environment) error {
 	return nil
 }
 
-// downloadToTemp fetches a URL to a temp file, preserving the source's
-// extension (.sql, .sql.gz, .tar.gz, ...) so ddev can detect the format.
+// downloadToTemp fetches a URL to a temp file, preserving the source's extension (.sql, .sql.gz, .tar.gz, ...).
 func downloadToTemp(url string) (string, error) {
 	client := &http.Client{Timeout: 5 * time.Minute}
 	resp, err := client.Get(url)
@@ -185,8 +181,7 @@ func downloadToTemp(url string) (string, error) {
 	return f.Name(), nil
 }
 
-// dbExport exports a site's database to a local file. Defaults to
-// <slug>-<timestamp>.sql.gz in the current directory if no path is given.
+// dbExport exports a site's database to a local file. Defaults to  <slug>-<timestamp>.sql.gz in the current directory if no path is given.
 func dbExport(args []string, env Environment) error {
 	if len(args) < 1 {
 		printDbExportUsage()

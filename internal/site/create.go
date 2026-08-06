@@ -10,7 +10,6 @@ import (
 	"wpdev/internal/output"
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
-	"wpdev/internal/versions"
 )
 
 func printCreateUsage() {
@@ -41,7 +40,7 @@ func printCreateUsage() {
 	)
 }
 
-func create(args []string, env Environment) error {
+func create(args []string, env Environment, v Versions) error {
 	var slug, php, wp, db, webserver, title, adminUser, adminEmail, adminPass, mediaProxy string
 	var yes bool
 	var elasticsearch, redis, phpmyadmin, xdebug *bool
@@ -114,16 +113,16 @@ func create(args []string, env Environment) error {
 		return fmt.Errorf("a site directory already exists at %s", dir)
 	}
 
-	phpOpts, err := buildablePHPOptions(env)
+	phpOpts, err := buildablePHPOptions(env, v)
 	if err != nil {
 		return err
 	}
-	wpOpts, err := versions.WordPress()
+	wpOpts, err := v.WordPress()
 	if err != nil {
 		return err
 	}
-	dbOpts := versions.DB()
-	webOpts := versions.Webserver()
+	dbOpts := v.DB()
+	webOpts := v.Webserver()
 
 	// Prompt order:
 	// 1. Site title
