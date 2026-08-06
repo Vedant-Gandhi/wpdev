@@ -186,7 +186,7 @@ func create(args []string, env Environment) error {
 	}
 
 	if adminUser == "" {
-		adminUser = "admin"
+		adminUser = "wpdev"
 	}
 	if adminEmail == "" {
 		adminEmail = "admin@" + slug + ".ddev.site"

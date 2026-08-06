@@ -1,5 +1,6 @@
 // Package site implements `wpdev site <subcommand>` — creating, listing,
 // and managing individual WordPress/DDEV projects.
+
 package site
 
 import (
@@ -186,6 +187,11 @@ func printSiteInfo(dir string, m meta, env Environment) {
 	fmt.Printf("  WP Admin:    https://%s.ddev.site/wp-admin\n", m.Slug)
 	fmt.Printf("  Login:       %s / %s\n", m.AdminUser, m.AdminPassword)
 	fmt.Printf("  Email:       %s\n", m.AdminEmail)
+	if loginURL, err := generateLoginURL(dir, m.AdminUser, env); err == nil {
+		fmt.Printf("  Login URL:   %s\n", loginURL)
+	} else {
+		output.Warn("could not generate login URL: %v", err)
+	}
 
 	if out, err := env.Describe(dir); err == nil {
 		var parsed struct {

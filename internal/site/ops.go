@@ -28,6 +28,7 @@ type siteJSON struct {
 	ElasticURL    string `json:"elasticsearch_url,omitempty"`
 	XDebug        bool   `json:"xdebug"`
 	MediaProxy    string `json:"media_proxy,omitempty"`
+	LoginURL      string `json:"login_url,omitempty"`
 	HasMeta       bool   `json:"has_meta"`
 }
 
@@ -114,6 +115,9 @@ func list(args []string, env Environment) error {
 			}
 			if m.Elasticsearch {
 				rec.ElasticURL = fmt.Sprintf("https://%s.ddev.site:9200", slug)
+			}
+			if url, err := generateLoginURL(dir, m.AdminUser, env); err == nil {
+				rec.LoginURL = url
 			}
 		}
 		records = append(records, rec)
