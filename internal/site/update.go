@@ -63,7 +63,7 @@ func update(args []string, env Environment) error {
 	}
 
 	if php != "" {
-		phpOpts, err := versions.PHP()
+		phpOpts, err := buildablePHPOptions(env)
 		if err != nil {
 			return err
 		}

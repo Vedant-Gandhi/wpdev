@@ -7,6 +7,7 @@ import (
 
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
+	"wpdev/internal/versions"
 )
 
 func boolPtr(b bool) *bool { return &b }
@@ -43,6 +44,37 @@ func resolve(current, label string, opts []string, yes bool, defaultVal string) 
 		return defaultVal, nil
 	}
 	return prompt.SelectOne(label, opts)
+}
+
+// buildablePHPOptions returns the PHP versions that both currently exist
+// upstream (versions.PHP(), sourced from endoflife.date — engine-agnostic)
+// and that env can actually build (env.SupportedPHPVersions() — ddev's
+// own knowledge today, a different engine's own knowledge later). The
+// intersection is what's safe to offer in a picker or validate a --php
+// flag against; order follows versions.PHP()'s latest-first ordering.
+func buildablePHPOptions(env Environment) ([]string, error) {
+	candidates, err := versions.PHP()
+	if err != nil {
+		return nil, err
+	}
+	supported, err := env.SupportedPHPVersions()
+	if err != nil {
+		return nil, err
+	}
+	supportedSet := make(map[string]bool, len(supported))
+	for _, v := range supported {
+		supportedSet[v] = true
+	}
+	var result []string
+	for _, v := range candidates {
+		if supportedSet[v] {
+			result = append(result, v)
+		}
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("no PHP versions are both current upstream and supported by this environment — try 'wpdev versions clear-cache' if this seems wrong")
+	}
+	return result, nil
 }
 
 func generatePassword(n int) string {

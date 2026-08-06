@@ -114,7 +114,7 @@ func create(args []string, env Environment) error {
 		return fmt.Errorf("a site directory already exists at %s", dir)
 	}
 
-	phpOpts, err := versions.PHP()
+	phpOpts, err := buildablePHPOptions(env)
 	if err != nil {
 		return err
 	}
