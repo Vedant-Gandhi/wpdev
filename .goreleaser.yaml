@@ -1,0 +1,45 @@
+version: 2
+
+project_name: wpdev
+
+builds:
+  - id: wpdev
+    main: .
+    binary: wpdev
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+archives:
+  - id: wpdev
+    formats: [tar.gz]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Os }}_{{ .Arch }}
+    files:
+      - man/wpdev.1
+      - README.md
+
+checksum:
+  name_template: "checksums.txt"
+
+# install.sh verifies each downloaded archive against this file
+release:
+  github:
+    owner: Vedant-Gandhi
+    name: wpdev
+  draft: false
+  prerelease: auto
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
