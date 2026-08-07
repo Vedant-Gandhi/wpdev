@@ -9,7 +9,8 @@ A small CLI that wraps `ddev` so general WordPress dev feels like using VIP CLI,
 
 ## Why not just use ddev or Lando
 
-Personally I find it a big hassle and juggle to setup ddev and lando. Moreover it does not have that feel of the VIP CLI. I wanted something that I can just get out of the box and have a very good CLI interface to manage my WordPress sites easily.
+Personally I find setting up and managing ddev/Lando same as using a sword to cut a slice of bread. I find it easy if my bread is already sliced and if I need I can always buy a whole loaf. 
+Moreover ddev/Lando does not have that ergonomics of the VIP CLI. I want a command to do my daily tasks for simple projects and the CLI must get out of the way instead of making me focus more of time on it.
 
 ## What you need first
 
