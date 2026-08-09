@@ -45,7 +45,7 @@ _wpdev_completions() {
 	cur="${COMP_WORDS[COMP_CWORD]}"
 	prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-	local top_cmds="site service versions completion uninstall help"
+	local top_cmds="site service doctor versions completion uninstall help"
 	local site_subs="create list start stop delete ssh exec wp login db media-proxy clone update snapshot repair"
 	local service_subs="add remove"
 	local versions_subs="list clear-cache"
@@ -124,6 +124,7 @@ _wpdev_completions() {
 			case "${COMP_WORDS[1]}" in
 				site) COMPREPLY=( $(compgen -W "$site_subs" -- "$cur") ) ;;
 				service) COMPREPLY=( $(compgen -W "$service_subs" -- "$cur") ) ;;
+				doctor) COMPREPLY=( $(_wpdev_site_slugs "$cur") ) ;;
 				versions) COMPREPLY=( $(compgen -W "$versions_subs" -- "$cur") ) ;;
 				completion) COMPREPLY=( $(compgen -W "$completion_subs" -- "$cur") ) ;;
 				uninstall) COMPREPLY=( $(compgen -W "$uninstall_flags" -- "$cur") ) ;;
