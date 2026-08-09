@@ -152,6 +152,13 @@ version-controlled \fIwp-content\fR won't have them until this runs.
 .B service remove \fIslug\fR [\fB--service\fR \fBredis\fR|\fBelasticsearch\fR]
 Add or remove an optional add-on service. Prompted interactively if
 \fB--service\fR is omitted.
+.SH DOCTOR COMMANDS
+.TP
+.B doctor \fIslug\fR
+Check a site's health: whether it's running, reachable over HTTP(S),
+whether its HTTPS certificate is trusted (run \fBmkcert -install\fR if
+not), and the status of its database, Redis, Elasticsearch (if
+enabled), and Mailpit.
 .SH VERSIONS COMMANDS
 .TP
 .B versions list \fR[\fB--json\fR]

@@ -123,6 +123,14 @@ wpdev service add <slug> [--service redis|elasticsearch]
 wpdev service remove <slug> [--service redis|elasticsearch]
 ```
 
+**Doctor:**
+
+```
+wpdev doctor <slug>
+```
+
+Checks a site's health: whether it's running in ddev, reachable over HTTP(S), and whether its HTTPS certificate is actually trusted (mkcert's one-time `mkcert -install` step is easy to skip or forget, and the failure mode is a silent cert warning rather than something obviously broken). Also reports the status of the database, Redis and Elasticsearch (if enabled), and Mailpit.
+
 **Versions:**
 
 ```

@@ -6,6 +6,7 @@ import (
 
 	"wpdev/internal/cache"
 	"wpdev/internal/completion"
+	"wpdev/internal/doctor"
 	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
 	"wpdev/internal/preflight"
@@ -68,6 +69,8 @@ func main() {
 			func(args []string) error { return site.Run(args, env, v) }},
 		{"service", "Manage add-on services (redis, elasticsearch)",
 			func(args []string) error { return service.Run(args, env) }},
+		{"doctor", "Check a site's health (running, reachable, cert trust, services)",
+			func(args []string) error { return doctor.Run(args, env) }},
 		{"versions", "Show available PHP/WordPress/DB versions (list, clear-cache)",
 			func(args []string) error { return v.Run(args, env) }},
 		{"completion", "Generate a shell completion script (bash, zsh)", completion.Run},
