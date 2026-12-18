@@ -2,10 +2,9 @@ package service
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"wpdev/internal/output"
+	"wpdev/internal/project"
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
 )
@@ -22,33 +21,6 @@ type Environment interface {
 }
 
 var validServices = []string{"redis", "elasticsearch"}
-
-func addonName(service string) string {
-	switch service {
-	case "redis":
-		return "ddev/ddev-redis"
-	case "elasticsearch":
-		return "ddev/ddev-elasticsearch"
-	default:
-		return ""
-	}
-}
-
-func sitesRoot() string {
-	if v := os.Getenv("WPDEV_SITES_ROOT"); v != "" {
-		return v
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "wpdev-sites")
-}
-
-func requireProject(slug string) (string, error) {
-	dir := filepath.Join(sitesRoot(), slug)
-	if _, err := os.Stat(filepath.Join(dir, ".ddev")); err != nil {
-		return "", fmt.Errorf("no ddev project found for slug %q at %s", slug, dir)
-	}
-	return dir, nil
-}
 
 func printServiceUsage() {
 	output.Usage(
@@ -121,11 +93,11 @@ func toggle(args []string, adding bool, env Environment) error {
 		return err
 	}
 
-	dir, err := requireProject(slug)
+	dir, err := project.Require(slug)
 	if err != nil {
 		return err
 	}
-	addon := addonName(service)
+	addon := project.AddonFor(service)
 
 	if adding {
 		if err := env.AddOn(dir, addon); err != nil {
@@ -134,6 +106,12 @@ func toggle(args []string, adding bool, env Environment) error {
 	} else {
 		if err := env.RemoveAddOn(dir, addon); err != nil {
 			return err
+		}
+	}
+	if m, err := project.LoadMeta(dir); err == nil {
+		m.SetService(service, adding)
+		if err := project.SaveMeta(dir, *m); err != nil {
+			output.Warn("could not save site metadata: %v", err)
 		}
 	}
 	if err := env.Restart(dir); err != nil {

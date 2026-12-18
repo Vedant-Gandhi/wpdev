@@ -1,12 +1,13 @@
 package site
 
 import (
+	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"wpdev/internal/output"
@@ -33,8 +34,8 @@ func printLoginUsage() {
 }
 
 // ensureMagicLoginPlugin writes the magic-login mu-plugin if it isn't
-// already there — just an os.Stat, no network call, so it's cheap
-// enough to check unconditionally every time a login link is generated.
+// already there, or is from an older wpdev. It only reads a local file, so
+// it's cheap enough to check every time a login link is generated.
 // This is also what makes login "just work" again after the plugin gets
 // wiped by a fresh git clone of a version-controlled wp-content: the
 // very next login link generation re-creates it automatically, no
@@ -42,7 +43,11 @@ func printLoginUsage() {
 // restoring it without generating a link).
 func ensureMagicLoginPlugin(dir string) error {
 	path := filepath.Join(dir, "wp-content", "mu-plugins", magicLoginFileName)
-	if _, err := os.Stat(path); err == nil {
+	tmpl, err := templatesFS.ReadFile("templates/" + magicLoginFileName)
+	if err != nil {
+		return fmt.Errorf("could not read embedded magic-login template: %w", err)
+	}
+	if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, tmpl) {
 		return nil
 	}
 	return writeMagicLoginPlugin(dir)
@@ -74,27 +79,34 @@ func generateLoginToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// generateLoginURL creates a one-time, passwordless login link for user
-// on the site at dir, using wpdev's own magic-login mu-plugin (see
-// templates/wpdev-magic-login.php) rather than any wp-cli package —
-// wp-cli/login-command isn't in wp-cli's own package index, so
-// installing it by name 404s, and installing it by Git URL isn't
-// reliable in every environment either (e.g. no outbound GitHub
-// access). Both `wp eval` and `wp user get` used here are core wp-cli
-// commands, bundled by default — no package install of any kind
-// required.
-func generateLoginURL(slug, dir, user string, env Environment) (string, error) {
+// Markers the token snippet prints. PHP or wp-cli may print deprecation
+// notices around them, so the output is searched, never parsed as a whole.
+const (
+	loginOK     = "wpdev-login:ok"
+	loginNoUser = "wpdev-login:no-user"
+)
+
+// loginSnippet is PHP that stores a one-time token for user, who may be
+// given as an ID, email or login name, as wp-cli accepts.
+func loginSnippet(user, token string) string {
+	// Base64 keeps the user-supplied name from being read as PHP.
+	encoded := base64.StdEncoding.EncodeToString([]byte(user))
+	return fmt.Sprintf(`$n = base64_decode('%s');
+$u = is_numeric($n) ? get_user_by('id', (int) $n) : (is_email($n) ? get_user_by('email', $n) : get_user_by('login', $n));
+if (!$u) { echo "\n%s\n"; return; }
+if (set_transient('wpdev_login_%s', ['user_id' => $u->ID], %d)) { echo "\n%s\n"; }`,
+		encoded, loginNoUser, token, magicLoginTokenTTLSeconds, loginOK)
+}
+
+// generateLoginURL creates a one-time, passwordless login link for user on
+// the site at dir, served at siteURL, using wpdev's own magic-login
+// mu-plugin (see templates/wpdev-magic-login.php) rather than any wp-cli
+// package — wp-cli/login-command isn't in wp-cli's own package index, so
+// installing it by name 404s, and installing it by Git URL isn't reliable
+// in every environment either. `wp eval` is a core wp-cli command.
+func generateLoginURL(siteURL, dir, user string, env Environment) (string, error) {
 	if err := ensureMagicLoginPlugin(dir); err != nil {
 		return "", err
-	}
-
-	idOut, err := env.WPOutput(dir, []string{"user", "get", user, "--field=ID"})
-	if err != nil {
-		return "", fmt.Errorf("could not find user %q (does it exist, is the site running?): %w", user, err)
-	}
-	id := strings.TrimSpace(idOut)
-	if _, err := strconv.Atoi(id); err != nil {
-		return "", fmt.Errorf("could not resolve user %q to a numeric ID (got %q)", user, id)
 	}
 
 	token, err := generateLoginToken()
@@ -102,15 +114,18 @@ func generateLoginURL(slug, dir, user string, env Environment) (string, error) {
 		return "", err
 	}
 
-	// id is a wp-cli-verified integer and token is our own hex string —
-	// both safe to interpolate directly, no user-controlled content
-	// reaches this PHP snippet.
-	evalCode := fmt.Sprintf("set_transient('wpdev_login_%s', ['user_id' => %s], %d);", token, id, magicLoginTokenTTLSeconds)
-	if err := env.WP(dir, []string{"eval", evalCode}); err != nil {
+	out, err := env.WPOutput(dir, []string{"eval", loginSnippet(user, token)})
+	if err != nil {
 		return "", fmt.Errorf("could not create login token (is the site running?): %w", err)
 	}
+	switch {
+	case strings.Contains(out, loginNoUser):
+		return "", fmt.Errorf("could not find user %q", user)
+	case !strings.Contains(out, loginOK):
+		return "", fmt.Errorf("could not create login token, wp-cli said: %q", strings.TrimSpace(out))
+	}
 
-	return fmt.Sprintf("https://%s.ddev.site/?wpdev_login_token=%s", slug, token), nil
+	return fmt.Sprintf("%s/?wpdev_login_token=%s", strings.TrimRight(siteURL, "/"), token), nil
 }
 
 // login generates a one-time magic login URL (no password needed) using
@@ -153,7 +168,15 @@ func login(args []string, env Environment) error {
 		}
 	}
 
-	url, err := generateLoginURL(slug, dir, user, env)
+	status, err := env.Status(dir)
+	if err != nil {
+		return err
+	}
+	if status.Status != "running" || status.PrimaryURL == "" {
+		return fmt.Errorf("%q is not running — start it with: wpdev site start %s", slug, slug)
+	}
+
+	url, err := generateLoginURL(status.PrimaryURL, dir, user, env)
 	if err != nil {
 		return err
 	}

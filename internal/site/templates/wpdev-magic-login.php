@@ -28,7 +28,10 @@ if (!defined('WPDEV_MAGIC_LOGIN_QUERY_VAR')) {
 }
 
 add_action('init', function () {
-	$host = isset($_SERVER['HTTP_HOST']) ? strtolower((string) $_SERVER['HTTP_HOST']) : '';
+	// HTTP_HOST carries the port when ddev isn't on the default one, so
+	// compare the hostname alone.
+	$http_host = isset($_SERVER['HTTP_HOST']) ? (string) $_SERVER['HTTP_HOST'] : '';
+	$host = strtolower((string) wp_parse_url('http://' . $http_host, PHP_URL_HOST));
 	if (substr($host, -10) !== '.ddev.site') {
 		return;
 	}

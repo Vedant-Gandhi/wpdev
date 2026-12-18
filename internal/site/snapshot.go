@@ -15,6 +15,9 @@ import (
 	"wpdev/internal/validate"
 )
 
+// confirm asks before destructive steps; tests replace it.
+var confirm = prompt.Confirm
+
 // snapshotMeta is the small metadata file stored alongside each
 // snapshot's db.sql.gz/uploads.tar.gz.
 type snapshotMeta struct {
@@ -23,15 +26,20 @@ type snapshotMeta struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// snapshotsRoot is where slug's snapshots live. It isn't created here, so
+// that listing or deleting never leaves empty directories behind.
 func snapshotsRoot(slug string) string {
 	home, _ := os.UserHomeDir()
-	root := filepath.Join(home, ".wpdev", "snapshots", slug)
-	os.MkdirAll(root, 0o755)
-	return root
+	return filepath.Join(home, ".wpdev", "snapshots", slug)
 }
 
-func snapshotDir(slug, name string) string {
-	return filepath.Join(snapshotsRoot(slug), name)
+// snapshotDir is the only way to turn a user-supplied name into a path, so
+// every command that reads, writes or deletes a snapshot validates it.
+func snapshotDir(slug, name string) (string, error) {
+	if err := validateSnapshotName(name); err != nil {
+		return "", err
+	}
+	return filepath.Join(snapshotsRoot(slug), name), nil
 }
 
 func printSnapshotUsage() {
@@ -90,11 +98,10 @@ func snapshotCreate(args []string, env Environment) error {
 	} else {
 		name = time.Now().Format("20060102-150405")
 	}
-	if err := validateSnapshotName(name); err != nil {
+	snapDir, err := snapshotDir(slug, name)
+	if err != nil {
 		return err
 	}
-
-	snapDir := snapshotDir(slug, name)
 	if _, err := os.Stat(snapDir); err == nil {
 		return fmt.Errorf("snapshot %q already exists for %q — pick a different name or delete it first", name, slug)
 	}
@@ -183,15 +190,37 @@ func snapshotRestore(args []string, env Environment) error {
 		return err
 	}
 
-	snapDir := snapshotDir(slug, name)
+	snapDir, err := snapshotDir(slug, name)
+	if err != nil {
+		return err
+	}
 	dbPath := filepath.Join(snapDir, "db.sql.gz")
 	if _, err := os.Stat(dbPath); err != nil {
 		return fmt.Errorf("no snapshot %q found for %q", name, slug)
 	}
 
-	if !prompt.Confirm(fmt.Sprintf("This will overwrite %q's current database and uploads with snapshot %q. Continue?", slug, name)) {
+	if !confirm(fmt.Sprintf("This will overwrite %q's current database and uploads with snapshot %q. Continue?", slug, name)) {
 		fmt.Println("aborted")
 		return nil
+	}
+
+	// Unpack the uploads before touching anything, so a damaged archive
+	// aborts the restore while the site is still intact.
+	wpContent := filepath.Join(dir, "wp-content")
+	staged := ""
+	uploadsArchive := filepath.Join(snapDir, "uploads.tar.gz")
+	if _, err := os.Stat(uploadsArchive); err == nil {
+		if err := os.MkdirAll(wpContent, 0o755); err != nil {
+			return err
+		}
+		staged, err = os.MkdirTemp(wpContent, ".wpdev-restore-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(staged)
+		if err := tarExtract(uploadsArchive, staged); err != nil {
+			return fmt.Errorf("failed to unpack uploads, nothing was changed: %w", err)
+		}
 	}
 
 	fmt.Println("Restoring database...")
@@ -199,20 +228,31 @@ func snapshotRestore(args []string, env Environment) error {
 		return err
 	}
 
-	uploadsArchive := filepath.Join(snapDir, "uploads.tar.gz")
-	if _, err := os.Stat(uploadsArchive); err == nil {
+	if staged != "" {
 		fmt.Println("Restoring uploads...")
-		uploadsDir := filepath.Join(dir, "wp-content", "uploads")
-		if err := os.RemoveAll(uploadsDir); err != nil {
-			output.Warn("could not clear existing uploads before restore: %v", err)
-		}
-		if err := tarExtract(uploadsArchive, filepath.Join(dir, "wp-content")); err != nil {
+		if err := replaceDir(filepath.Join(staged, "uploads"), filepath.Join(wpContent, "uploads")); err != nil {
 			return fmt.Errorf("failed to restore uploads: %w", err)
 		}
 	}
 
 	output.Success("%q restored from snapshot %q", slug, name)
 	return nil
+}
+
+// replaceDir moves src over dst, keeping dst's old contents until the move
+// has succeeded.
+func replaceDir(src, dst string) error {
+	old := src + ".old"
+	if err := os.Rename(dst, old); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Rename(src, dst); err != nil {
+		if restoreErr := os.Rename(old, dst); restoreErr != nil && !os.IsNotExist(restoreErr) {
+			return fmt.Errorf("%w (previous contents could not be put back: %v)", err, restoreErr)
+		}
+		return err
+	}
+	return os.RemoveAll(old)
 }
 
 func snapshotDelete(args []string) error {
@@ -225,7 +265,10 @@ func snapshotDelete(args []string) error {
 		return err
 	}
 
-	snapDir := snapshotDir(slug, name)
+	snapDir, err := snapshotDir(slug, name)
+	if err != nil {
+		return err
+	}
 	if _, err := os.Stat(snapDir); err != nil {
 		return fmt.Errorf("no snapshot %q found for %q", name, slug)
 	}
@@ -237,11 +280,11 @@ func snapshotDelete(args []string) error {
 	return nil
 }
 
-// validateSnapshotName keeps snapshot names filesystem-safe, same spirit
-// as validate.Slug but a bit more permissive (dots allowed, for
-// timestamp-shaped default names).
+// validateSnapshotName requires a name to be a single path component, so it
+// can never point outside the site's own snapshot directory, or at that
+// directory itself.
 func validateSnapshotName(name string) error {
-	if name == "" || strings.ContainsAny(name, "/\\\x00") || strings.Contains(name, "..") {
+	if name == "" || name == "." || name == ".." || name != filepath.Base(name) || strings.ContainsAny(name, "/\\\x00") {
 		return fmt.Errorf("invalid snapshot name %q", name)
 	}
 	return nil

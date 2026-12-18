@@ -2,14 +2,15 @@ package doctor
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
+	"strings"
 	"time"
 
 	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
+	"wpdev/internal/project"
 	"wpdev/internal/validate"
 )
 
@@ -19,22 +20,6 @@ import (
 // the concrete implementation (ddev.Env) can do much more.
 type Environment interface {
 	Status(dir string) (ddev.SiteStatus, error)
-}
-
-func sitesRoot() string {
-	if v := os.Getenv("WPDEV_SITES_ROOT"); v != "" {
-		return v
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "wpdev-sites")
-}
-
-func requireProject(slug string) (string, error) {
-	dir := filepath.Join(sitesRoot(), slug)
-	if _, err := os.Stat(filepath.Join(dir, ".ddev")); err != nil {
-		return "", fmt.Errorf("no ddev project found for slug %q at %s", slug, dir)
-	}
-	return dir, nil
 }
 
 func printDoctorUsage() {
@@ -58,7 +43,7 @@ func Run(args []string, env Environment) error {
 		return err
 	}
 
-	dir, err := requireProject(slug)
+	dir, err := project.Require(slug)
 	if err != nil {
 		return err
 	}
@@ -68,7 +53,10 @@ func Run(args []string, env Environment) error {
 
 func runChecks(dir string, env Environment) error {
 	status, err := env.Status(dir)
-	if err != nil || status.Status != "running" {
+	if err != nil {
+		return err
+	}
+	if status.Status != "running" {
 		output.Warn("site is not running")
 		return nil
 	}
@@ -83,37 +71,61 @@ func runChecks(dir string, env Environment) error {
 	return nil
 }
 
-func checkReachability(url string) {
-	if url == "" {
+func checkReachability(siteURL string) {
+	if siteURL == "" {
 		output.Warn("no site URL reported by ddev")
 		return
 	}
 
-	trustedClient := &http.Client{Timeout: 5 * time.Second}
-	resp, err := trustedClient.Get(url)
-	if err == nil {
-		defer resp.Body.Close()
-		output.Success("reachable at %s (%d)", url, resp.StatusCode)
-		output.Success("HTTPS certificate trusted")
+	resp, err := siteClient(false).Get(siteURL)
+	trusted := err == nil
+	var certErr *tls.CertificateVerificationError
+	if errors.As(err, &certErr) {
+		// Try again without verification, to tell "cert not trusted"
+		// apart from "site actually down".
+		resp, err = siteClient(true).Get(siteURL)
+	}
+	if err != nil {
+		output.Warn("not reachable at %s: %v", siteURL, err)
 		return
+	}
+	defer resp.Body.Close()
+
+	switch location := resp.Header.Get("Location"); {
+	case resp.StatusCode >= 400:
+		output.Warn("%s answered with %d", siteURL, resp.StatusCode)
+	case resp.StatusCode >= 300:
+		output.Warn("%s redirects to %s, away from the site's own address — check the URL stored in WordPress", siteURL, location)
+	default:
+		output.Success("reachable at %s (%d)", siteURL, resp.StatusCode)
 	}
 
-	// Trusted client failed — retry with verification off, to tell
-	// "cert not trusted" apart from "site actually down".
-	insecureClient := &http.Client{
-		Timeout: 5 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		},
-	}
-	resp2, err2 := insecureClient.Get(url)
-	if err2 != nil {
-		output.Warn("not reachable at %s: %v", url, err)
+	if !strings.HasPrefix(siteURL, "https://") {
 		return
 	}
-	defer resp2.Body.Close()
-	output.Success("reachable at %s (%d)", url, resp2.StatusCode)
-	output.Warn("HTTPS certificate not trusted — run 'mkcert -install'")
+	if trusted {
+		output.Success("HTTPS certificate trusted")
+	} else {
+		output.Warn("HTTPS certificate not trusted — run 'mkcert -install'")
+	}
+}
+
+// siteClient follows redirects only while they stay on the same host and
+// port. Following one elsewhere would report on a different server.
+func siteClient(insecure bool) *http.Client {
+	client := &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Host != via[0].URL.Host || len(via) >= 10 {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
+	}
+	if insecure {
+		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+	}
+	return client
 }
 
 func checkService(status ddev.SiteStatus, key, label string) {

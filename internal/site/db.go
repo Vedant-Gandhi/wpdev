@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -107,6 +109,9 @@ func dbImport(args []string, env Environment) error {
 			return fmt.Errorf("--search-replace requires both a search and a replace value, e.g. --search-replace old.example.com,new.example.com")
 		}
 		searchFrom, searchTo = parts[0], parts[1]
+		if err := checkSearchReplaceValues(searchFrom, searchTo); err != nil {
+			return err
+		}
 	}
 
 	dir, err := requireProject(slug)
@@ -123,6 +128,11 @@ func dbImport(args []string, env Environment) error {
 		}
 		defer os.Remove(localPath)
 	} else {
+		// ddev runs inside the site directory, so it needs the full path.
+		localPath, err = filepath.Abs(source)
+		if err != nil {
+			return err
+		}
 		if _, err := os.Stat(localPath); err != nil {
 			return fmt.Errorf("no file found at %s", localPath)
 		}
@@ -135,15 +145,48 @@ func dbImport(args []string, env Environment) error {
 
 	if searchReplace != "" {
 		fmt.Println("Running search-replace...")
-		// "--" stops wp-cli from parsing searchFrom/searchTo as flags if
-		// either happens to start with a dash.
-		if err := env.WP(dir, []string{"search-replace", "--all-tables", "--precise", "--", searchFrom, searchTo}); err != nil {
+		if err := env.WP(dir, searchReplaceArgs(searchFrom, searchTo)); err != nil {
 			return err
 		}
 	}
 
 	output.Success("database imported into %q", slug)
 	return nil
+}
+
+// searchReplaceArgs builds the wp-cli call. There is deliberately no "--"
+// separator: wp-cli would take it as the text to search for.
+func searchReplaceArgs(from, to string) []string {
+	return []string{"search-replace", from, to, "--all-tables", "--precise"}
+}
+
+// checkSearchReplaceValues rejects values wp-cli would read as flags.
+func checkSearchReplaceValues(values ...string) error {
+	for _, v := range values {
+		if strings.HasPrefix(v, "--") {
+			return fmt.Errorf("can't search-replace %q: wp-cli reads values starting with \"--\" as flags", v)
+		}
+	}
+	return nil
+}
+
+// dumpExtension picks the file extension for a downloaded dump, which ddev
+// uses to decide how to unpack it. Query strings are ignored.
+func dumpExtension(rawURL string) string {
+	p := rawURL
+	if u, err := url.Parse(rawURL); err == nil {
+		p = u.Path
+	}
+	p = strings.ToLower(p)
+	for _, ext := range []string{".sql.gz", ".tar.gz", ".tar.bz2", ".tar.xz"} {
+		if strings.HasSuffix(p, ext) {
+			return ext
+		}
+	}
+	if ext := path.Ext(p); ext != "" {
+		return ext
+	}
+	return ".sql"
 }
 
 // downloadToTemp fetches a URL to a temp file, preserving the source's extension (.sql, .sql.gz, .tar.gz, ...).
@@ -158,17 +201,7 @@ func downloadToTemp(url string) (string, error) {
 		return "", fmt.Errorf("unexpected status %s", resp.Status)
 	}
 
-	ext := filepath.Ext(url)
-	if strings.Contains(url, ".sql.gz") {
-		ext = ".sql.gz"
-	} else if strings.Contains(url, ".tar.gz") {
-		ext = ".tar.gz"
-	}
-	if ext == "" {
-		ext = ".sql"
-	}
-
-	f, err := os.CreateTemp("", "wpdev-import-*"+ext)
+	f, err := os.CreateTemp("", "wpdev-import-*"+dumpExtension(url))
 	if err != nil {
 		return "", err
 	}
@@ -201,6 +234,11 @@ func dbExport(args []string, env Environment) error {
 		outPath = args[1]
 	} else {
 		outPath = fmt.Sprintf("%s-%s.sql.gz", slug, time.Now().Format("20060102-150405"))
+	}
+	// Relative to where the user is, not to the site directory ddev runs in.
+	outPath, err = filepath.Abs(outPath)
+	if err != nil {
+		return err
 	}
 
 	fmt.Println("Exporting database...")

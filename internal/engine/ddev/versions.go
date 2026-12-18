@@ -1,30 +1,46 @@
 package ddev
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"time"
+
+	"wpdev/internal/preflight"
 )
 
-// SupportedPHPVersions returns the PHP versions ddev's own image ships,
-// read from ddev's source. Intersect with versions.Versions.PHP() for a
-// buildable list.
+// SupportedPHPVersions returns the PHP versions the installed ddev accepts,
+// read from ddev's source at that release. Intersect with what exists
+// upstream for a buildable list.
 func (e Env) SupportedPHPVersions() ([]string, error) {
-	if cached, ok := e.cache.Get("ddev-php-supported", 24*time.Hour); ok {
+	if err := preflight.CheckDDEV(); err != nil {
+		return nil, err
+	}
+	release, err := installedRelease()
+	if err != nil {
+		return nil, err
+	}
+
+	key := "ddev-php-supported-" + release
+	if cached, ok := e.cache.Get(key, 24*time.Hour); ok {
 		return cached, nil
 	}
 
 	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get("https://raw.githubusercontent.com/ddev/ddev/main/pkg/nodeps/php_values.go")
+	resp, err := client.Get("https://raw.githubusercontent.com/ddev/ddev/" + release + "/pkg/nodeps/php_values.go")
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch PHP versions from ddev source: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("failed to fetch PHP versions for ddev %s: %s", release, resp.Status)
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read ddev source: %w", err)
@@ -35,10 +51,38 @@ func (e Env) SupportedPHPVersions() ([]string, error) {
 		return nil, err
 	}
 
-	if err := e.cache.Set("ddev-php-supported", versions); err != nil {
+	if err := e.cache.Set(key, versions); err != nil {
 		return nil, fmt.Errorf("could not write supported-versions cache: %w", err)
 	}
 	return versions, nil
+}
+
+// installedRelease is the release tag of the ddev on PATH.
+func installedRelease() (string, error) {
+	out, err := capture(".", "version", "-j")
+	if err != nil {
+		return "", fmt.Errorf("could not read ddev's version: %w", err)
+	}
+	return parseRelease([]byte(out))
+}
+
+var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+`)
+
+// parseRelease reads `ddev version -j`. Development builds carry a suffix
+// after the tag (v1.2.3-4-gabc123), which is dropped.
+func parseRelease(data []byte) (string, error) {
+	var parsed struct {
+		Raw map[string]any `json:"raw"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return "", fmt.Errorf("could not parse ddev's version output: %w", err)
+	}
+	version, _ := parsed.Raw["DDEV version"].(string)
+	tag := releaseTag.FindString(version)
+	if tag == "" {
+		return "", fmt.Errorf("unrecognized ddev version %q", version)
+	}
+	return tag, nil
 }
 
 // extractValidPHPVersions finds ddev's ValidPHPVersions map and resolves

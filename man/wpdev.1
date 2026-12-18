@@ -29,8 +29,8 @@ Redis, phpMyAdmin, XDebug, media proxy URL.
 Site title.
 .TP
 .BI --php " version"
-PHP version. Offered versions are the intersection of what currently
-exists upstream and what the active engine (ddev) can build.
+PHP version. Any version that both exists upstream and can be built by
+the installed ddev is accepted.
 .TP
 .BI --wp " version"
 WordPress version.
@@ -117,9 +117,9 @@ local upload is never touched, since the check is simply whether the
 file already exists on disk.
 .TP
 .B site clone \fIslug\fR \fInew-slug\fR
-Duplicate a site under a new slug: files, database, and PHP/DB/webserver/
-XDebug config (read live from ddev, not cached) are all copied over,
-along with admin credentials and add-on choices.
+Duplicate a running site under a new slug: files, database, PHP/DB/
+webserver/XDebug config and installed add-ons (all read live from ddev)
+are copied over, along with admin credentials.
 .TP
 .B site update \fIslug\fR [\fB--php\fR \fIversion\fR] [\fB--wp\fR \fIversion\fR]
 Change PHP and/or WordPress version on an existing site without
@@ -162,12 +162,11 @@ enabled), and Mailpit.
 .SH VERSIONS COMMANDS
 .TP
 .B versions list \fR[\fB--json\fR]
-Show available PHP/WordPress/DB/webserver options. PHP versions are the
-intersection of what currently exists upstream (from endoflife.date)
-and what the active engine can actually build; the latest 3 versions of
-the current major plus the latest 2 of the previous major are shown.
-WordPress shows the latest 6, from wordpress.org directly. Cached
-locally for a day.
+Show available PHP/WordPress/DB/webserver options. PHP versions are
+those that currently exist upstream (from endoflife.date) and that the
+installed ddev release can build; the latest 3 of the current major plus
+the latest 2 of the previous major are shown. WordPress shows the latest
+6, from wordpress.org directly. Cached locally for a day.
 .TP
 .B versions clear-cache
 Wipe the cached PHP/WordPress version lists so the next \fBlist\fR
@@ -184,8 +183,12 @@ both install scripts; run these directly to re-source manually, e.g.
 .TP
 .B uninstall \fR[\fB--purge\fR]
 Remove the wpdev binary and man page. With \fB--purge\fR, also deletes
-\fI~/wpdev-sites\fR and \fI~/.wpdev\fR \(em your actual sites and their
-DDEV projects. Prompts for confirmation before purging.
+every site under the sites directory and \fI~/.wpdev\fR \(em your actual
+sites, their DDEV projects and snapshots. Files there that aren't sites
+are kept. Prompts for confirmation before removing anything.
+.SH PORTS
+Site addresses are read from ddev. When another program holds ports 80
+and 443, ddev uses other ports and wpdev prints those.
 .SH ENVIRONMENT
 .TP
 .I WPDEV_SITES_ROOT

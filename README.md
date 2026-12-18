@@ -104,7 +104,8 @@ Skip any flag and it'll ask you interactively, in this order: title → PHP → 
 
 `site db import` accepts either a local file path or an `http(s)://` URL (downloaded automatically). `--search-replace old,new` runs a `wp search-replace --all-tables --precise` right after import — both the search value and the replace value are required, comma-separated.
 
-`site db export` defaults to `<slug>-<timestamp>.sql.gz` in the current directory if you don't give it a path.
+`site db export` defaults to `<slug>-<timestamp>.sql.gz` in the current directory if you don't give it a path. Relative paths for `import` and `export` are relative to where you run the command.
+
 
 `site media-proxy` drops a small mu-plugin into the site: any request under `/wp-content/uploads/` that 404s locally gets 302-redirected to the same path on the configured URL instead. Nothing is fetched or cached — real local uploads are never touched, since the check is just "does this file already exist on disk."
 
@@ -138,7 +139,7 @@ wpdev versions list [--json]
 wpdev versions clear-cache
 ```
 
-`list` shows PHP versions that both currently exist upstream (sourced from [endoflife.date](https://endoflife.date/php)) and that the active engine can actually build (ddev's own supported-version list) — the intersection of the two, so it never offers something `site create`/`site update` can't back up. WordPress versions come from wordpress.org directly. Both are cached locally for a day. PHP shows the latest 3 versions of the current major plus the latest 2 of the previous major; WordPress shows the latest 6. `clear-cache` wipes that cache so the next call re-fetches from the network.
+`list` shows PHP versions that both currently exist upstream (sourced from [endoflife.date](https://endoflife.date/php)) and that your installed ddev release can build, so it never offers something `site create`/`site update` can't back up. WordPress versions come from wordpress.org directly. Both are cached locally for a day.
 
 **Shell completion:**
 
@@ -159,7 +160,7 @@ Set up automatically by both install scripts; run these directly if you ever nee
 
 ```
 wpdev uninstall           # removes the binary + man page
-wpdev uninstall --purge   # also deletes ~/wpdev-sites and ~/.wpdev — your actual sites!
+wpdev uninstall --purge   # also deletes your sites and ~/.wpdev — your actual sites!
 ```
 
 ## More details

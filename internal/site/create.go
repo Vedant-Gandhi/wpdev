@@ -40,7 +40,7 @@ func printCreateUsage() {
 	)
 }
 
-func create(args []string, env Environment, v Versions) error {
+func create(args []string, env Environment, v Versions) (err error) {
 	var slug, php, wp, db, webserver, title, adminUser, adminEmail, adminPass, mediaProxy string
 	var yes bool
 	var elasticsearch, redis, phpmyadmin, xdebug *bool
@@ -108,12 +108,15 @@ func create(args []string, env Environment, v Versions) error {
 		return err
 	}
 
-	dir := siteDir(slug)
-	if _, err := os.Stat(dir); err == nil {
-		return fmt.Errorf("a site directory already exists at %s", dir)
+	if err := env.Ready(); err != nil {
+		return err
 	}
+	if err := requireFreeSlug(slug, env); err != nil {
+		return err
+	}
+	dir := siteDir(slug)
 
-	phpOpts, err := buildablePHPOptions(env, v)
+	buildablePHP, err := v.BuildablePHP(env)
 	if err != nil {
 		return err
 	}
@@ -147,9 +150,18 @@ func create(args []string, env Environment, v Versions) error {
 		}
 	}
 
-	php, err = resolve(php, "PHP version", phpOpts, yes, phpOpts[0])
-	if err != nil {
-		return err
+	// An explicit --php may be any buildable version; the picker offers a
+	// shorter list.
+	if php != "" {
+		if err := validate.InList(php, buildablePHP); err != nil {
+			return err
+		}
+	} else {
+		choices := v.PHPChoices(buildablePHP)
+		php, err = resolve(php, "PHP version", choices, yes, choices[0])
+		if err != nil {
+			return err
+		}
 	}
 	wp, err = resolve(wp, "WordPress version", wpOpts, yes, wpOpts[0])
 	if err != nil {
@@ -171,7 +183,6 @@ func create(args []string, env Environment, v Versions) error {
 	useXDebug := resolveBool(xdebug, "Do you want XDebug?", yes, true)
 
 	if mediaProxy == "" && !yes {
-		var err error
 		mediaProxy, err = prompt.AskText("Media proxy URL (production domain to fall back to for missing uploads, blank to skip)", "")
 		if err != nil {
 			return err
@@ -198,6 +209,12 @@ func create(args []string, env Environment, v Versions) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	installed := false
+	defer func() {
+		if err != nil && !installed {
+			discardPartialSite(dir, env)
+		}
+	}()
 
 	if err := env.Configure(dir, ddev.ConfigureOptions{
 		ProjectName:   slug,
@@ -214,13 +231,18 @@ func create(args []string, env Environment, v Versions) error {
 	if err := env.WP(dir, []string{"core", "download", "--version=" + wp, "--force"}); err != nil {
 		return err
 	}
-	if err := env.WP(dir, []string{"config", "create",
-		"--dbname=db", "--dbuser=db", "--dbpass=db", "--dbhost=db", "--force",
-	}); err != nil {
+	// wp-config.php is left to ddev, which writes it on start and takes the
+	// site URL from the ports it actually got. The URL passed here is only
+	// what gets stored in the database.
+	status, err := env.Status(dir)
+	if err != nil {
 		return err
 	}
+	if status.PrimaryURL == "" {
+		return fmt.Errorf("ddev did not report a URL for %q", slug)
+	}
 	if err := env.WP(dir, []string{"core", "install",
-		"--url=https://" + slug + ".ddev.site",
+		"--url=" + status.PrimaryURL,
 		"--title=" + title,
 		"--admin_user=" + adminUser,
 		"--admin_password=" + adminPass,
@@ -228,6 +250,7 @@ func create(args []string, env Environment, v Versions) error {
 	}); err != nil {
 		return err
 	}
+	installed = true // from here on failures are warnings, the site works
 
 	if usePHPMyAdmin {
 		fmt.Println("Adding phpMyAdmin...")

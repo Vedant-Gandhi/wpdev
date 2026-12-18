@@ -9,7 +9,6 @@ import (
 	"wpdev/internal/doctor"
 	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
-	"wpdev/internal/preflight"
 	"wpdev/internal/service"
 	"wpdev/internal/site"
 	"wpdev/internal/uninstall"
@@ -57,12 +56,6 @@ func main() {
 
 	env := ddev.New(c)
 	v := versions.NewVersions(c)
-
-	if err := preflight.CheckSuitableEnv(); err != nil {
-		fmt.Fprintln(os.Stderr, output.Error("%v", err))
-		os.Exit(1)
-	}
-	preflight.CheckConflict()
 
 	commands := []command{
 		{"site", "Manage WordPress sites (create, list, start, stop, delete, ssh, exec, wp, login, db, media-proxy, clone, update, snapshot)",

@@ -3,14 +3,14 @@
 package site
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"time"
+	"net/url"
+	"strings"
 
 	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
+	"wpdev/internal/project"
+	"wpdev/internal/versions"
 )
 
 type Environment interface {
@@ -29,74 +29,28 @@ type Environment interface {
 	RemoveAddOn(dir, name string) error
 	Status(dir string) (ddev.SiteStatus, error)
 	SupportedPHPVersions() ([]string, error)
+	ProjectDir(name string) (string, bool, error)
+	Ready() error
 }
 
 // Versions is what this package needs from wherever version data comes from.
 type Versions interface {
-	PHP() ([]string, error)
+	BuildablePHP(env versions.Environment) ([]string, error)
+	PHPChoices(buildable []string) []string
 	WordPress() ([]string, error)
 	DB() []string
 	Webserver() []string
 }
 
-// meta is what we persist per-site so `site list` can show credentials and service URLs again later without re-deriving anything.
-type meta struct {
-	Slug          string    `json:"slug"`
-	Title         string    `json:"title"`
-	AdminUser     string    `json:"admin_user"`
-	AdminPassword string    `json:"admin_password"`
-	AdminEmail    string    `json:"admin_email"`
-	Elasticsearch bool      `json:"elasticsearch"`
-	Redis         bool      `json:"redis"`
-	PHPMyAdmin    bool      `json:"phpmyadmin"`
-	XDebug        bool      `json:"xdebug"`
-	MediaProxy    string    `json:"media_proxy,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
-}
+// meta is what we persist per-site so `site list` can show credentials again later.
+type meta = project.Meta
 
-const metaFileName = ".wpdev-meta.json"
-
-func sitesRoot() string {
-	if v := os.Getenv("WPDEV_SITES_ROOT"); v != "" {
-		return v
-	}
-	home, _ := os.UserHomeDir()
-	root := filepath.Join(home, "wpdev-sites")
-	os.MkdirAll(root, 0o755)
-	return root
-}
-
-func siteDir(slug string) string {
-	return filepath.Join(sitesRoot(), slug)
-}
-
-func requireProject(slug string) (string, error) {
-	dir := siteDir(slug)
-	if _, err := os.Stat(filepath.Join(dir, ".ddev")); err != nil {
-		return "", fmt.Errorf("no ddev project found for slug %q at %s", slug, dir)
-	}
-	return dir, nil
-}
-
-func saveMeta(dir string, m meta) error {
-	data, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, metaFileName), data, 0o600)
-}
-
-func loadMeta(dir string) (*meta, error) {
-	data, err := os.ReadFile(filepath.Join(dir, metaFileName))
-	if err != nil {
-		return nil, err
-	}
-	var m meta
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, err
-	}
-	return &m, nil
-}
+var (
+	saveMeta       = project.SaveMeta
+	loadMeta       = project.LoadMeta
+	siteDir        = project.Dir
+	requireProject = project.Require
+)
 
 // Run dispatches `wpdev site <subcommand>`. env is supplied by the
 // caller (main), which owns constructing the concrete implementation —
@@ -186,41 +140,64 @@ func printSiteInfoWithStatus(dir string, m meta, env Environment, status ddev.Si
 	fmt.Println()
 	output.Success("site %q ready", m.Slug)
 	fmt.Printf("  Directory:   %s\n", dir)
-	fmt.Printf("  Site:        https://%s.ddev.site\n", m.Slug)
-	fmt.Printf("  WP Admin:    https://%s.ddev.site/wp-admin\n", m.Slug)
+
+	// Addresses come from ddev, since its ports depend on what else is
+	// running on this machine.
+	url := ""
+	if statusErr == nil {
+		url = status.PrimaryURL
+	}
+	if url == "" {
+		fmt.Printf("  Site:        unknown, could not read it from ddev\n")
+	} else {
+		fmt.Printf("  Site:        %s\n", url)
+		fmt.Printf("  WP Admin:    %s\n", adminURL(url))
+	}
 	fmt.Printf("  Login:       %s / %s\n", m.AdminUser, m.AdminPassword)
 	fmt.Printf("  Email:       %s\n", m.AdminEmail)
 
-	if statusErr == nil && status.Status == "running" {
-		if loginURL, err := generateLoginURL(m.Slug, dir, m.AdminUser, env); err == nil {
+	// A stopped site has no login link; that's expected, not worth a warning.
+	if url != "" && status.Status == "running" {
+		if loginURL, err := generateLoginURL(url, dir, m.AdminUser, env); err == nil {
 			fmt.Printf("  Login URL:   %s\n", loginURL)
 		} else {
 			output.Warn("could not generate login URL: %v", err)
 		}
 	}
-	// Site isn't running (or status couldn't be determined) — skip the
-	// login URL entirely rather than attempting a wp-cli call that
-	// needs a live container. Not worth a warning: a stopped site not
-	// having a fresh login link is expected, not an error.
 
-	if statusErr == nil && status.MailpitURL != "" {
-		fmt.Printf("  Mailpit:     %s\n", status.MailpitURL)
-	}
-	if m.PHPMyAdmin {
-		fmt.Printf("  phpMyAdmin:  https://%s.ddev.site:8037\n", m.Slug)
-	}
-	if m.Redis {
-		fmt.Printf("  Redis:       %s-redis:6379\n", m.Slug)
-	}
-	if m.Elasticsearch {
-		fmt.Printf("  Elasticsearch: https://%s.ddev.site:9200\n", m.Slug)
-	}
-	if m.XDebug {
-		fmt.Printf("  XDebug:      enabled (toggle with: wpdev site exec %s -- xdebug on|off)\n", m.Slug)
-	} else {
-		fmt.Printf("  XDebug:      disabled\n")
+	if statusErr == nil {
+		if status.MailpitURL != "" {
+			fmt.Printf("  Mailpit:     %s\n", status.MailpitURL)
+		}
+		for _, line := range []struct{ service, label string }{
+			{"phpmyadmin", "phpMyAdmin:"},
+			{"redis", "Redis:"},
+			{"elasticsearch", "Elasticsearch:"},
+		} {
+			if svc, ok := status.Services[line.service]; ok {
+				fmt.Printf("  %-12s %s\n", line.label, svc.Address())
+			}
+		}
+		if status.XDebugEnabled {
+			fmt.Printf("  XDebug:      enabled (toggle with: wpdev site exec %s -- xdebug on|off)\n", m.Slug)
+		} else {
+			fmt.Printf("  XDebug:      disabled\n")
+		}
 	}
 	if m.MediaProxy != "" {
 		fmt.Printf("  Media proxy: %s (missing uploads redirect here)\n", m.MediaProxy)
 	}
+	if hasExplicitPort(url) {
+		fmt.Println("  Note:        another program holds the default web ports, so ddev is using the one above")
+	}
+}
+
+func adminURL(siteURL string) string {
+	return strings.TrimRight(siteURL, "/") + "/wp-admin"
+}
+
+// hasExplicitPort reports whether ddev had to use a non-default port.
+func hasExplicitPort(siteURL string) bool {
+	u, err := url.Parse(siteURL)
+	return err == nil && u.Port() != ""
 }

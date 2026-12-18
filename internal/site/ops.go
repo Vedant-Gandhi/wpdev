@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"wpdev/internal/output"
+	"wpdev/internal/project"
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
 )
@@ -38,7 +39,7 @@ func list(args []string, env Environment) error {
 		}
 	}
 
-	root := sitesRoot()
+	root := project.Root()
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) == 0 {
 		if asJSON {
@@ -83,32 +84,33 @@ func list(args []string, env Environment) error {
 			Slug:       slug,
 			Status:     status,
 			Directory:  dir,
-			URL:        fmt.Sprintf("https://%s.ddev.site", slug),
-			AdminURL:   fmt.Sprintf("https://%s.ddev.site/wp-admin", slug),
+			URL:        ddevStatus.PrimaryURL,
 			MailpitURL: ddevStatus.MailpitURL,
+			XDebug:     ddevStatus.XDebugEnabled,
+		}
+		if rec.URL != "" {
+			rec.AdminURL = adminURL(rec.URL)
+		}
+		if svc, ok := ddevStatus.Services["phpmyadmin"]; ok {
+			rec.PHPMyAdminURL = svc.Address()
+		}
+		if svc, ok := ddevStatus.Services["redis"]; ok {
+			rec.RedisAddr = svc.Address()
+		}
+		if svc, ok := ddevStatus.Services["elasticsearch"]; ok {
+			rec.ElasticURL = svc.Address()
 		}
 		if m, err := loadMeta(dir); err == nil {
 			rec.HasMeta = true
 			rec.AdminUser = m.AdminUser
 			rec.AdminEmail = m.AdminEmail
-			rec.XDebug = m.XDebug
 			rec.MediaProxy = m.MediaProxy
-			if m.PHPMyAdmin {
-				rec.PHPMyAdminURL = fmt.Sprintf("https://%s.ddev.site:8037", slug)
-			}
-			if m.Redis {
-				rec.RedisAddr = fmt.Sprintf("%s-redis:6379", slug)
-			}
-			if m.Elasticsearch {
-				rec.ElasticURL = fmt.Sprintf("https://%s.ddev.site:9200", slug)
-			}
-			if ddevStatus.Status == "running" {
-				if url, err := generateLoginURL(slug, dir, m.AdminUser, env); err == nil {
+			// A stopped site can't be asked for a login link.
+			if ddevStatus.Status == "running" && rec.URL != "" {
+				if url, err := generateLoginURL(rec.URL, dir, m.AdminUser, env); err == nil {
 					rec.LoginURL = url
 				}
 			}
-			// Not running — skip login URL generation entirely rather
-			// than attempting a wp-cli call against a stopped container.
 		}
 		records = append(records, rec)
 	}

@@ -6,12 +6,26 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+
+	"wpdev/internal/preflight"
 )
+
+// The check runs at most once per process, and only when a command actually
+// needs containers, so help, completion and the like work with Docker off.
+var checkEnv = sync.OnceValue(preflight.CheckSuitableEnv)
+
+// Ready reports whether ddev can be used right now. Call it before doing any
+// work that would be wasted, or need undoing, if it can't.
+func (Env) Ready() error { return checkEnv() }
 
 // run streams stdout/stderr live.
 func run(dir string, args ...string) error {
 	if dir == "" {
 		return fmt.Errorf("internal error: ddev.run called with empty dir")
+	}
+	if err := checkEnv(); err != nil {
+		return err
 	}
 	cmd := exec.Command("ddev", args...)
 	cmd.Dir = dir
@@ -27,6 +41,14 @@ func output(dir string, args ...string) (string, error) {
 	if dir == "" {
 		return "", fmt.Errorf("internal error: ddev.output called with empty dir")
 	}
+	if err := checkEnv(); err != nil {
+		return "", err
+	}
+	return capture(dir, args...)
+}
+
+// capture runs ddev without requiring Docker to be up.
+func capture(dir string, args ...string) (string, error) {
 	cmd := exec.Command("ddev", args...)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer

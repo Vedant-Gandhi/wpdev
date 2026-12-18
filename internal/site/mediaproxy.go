@@ -3,6 +3,7 @@ package site
 import (
 	"embed"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,11 +151,17 @@ func mediaProxyRemove(args []string) error {
 	return nil
 }
 
-func validateMediaProxyURL(url string) error {
-	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		return fmt.Errorf("invalid media proxy URL %q — must start with http:// or https://", url)
+func validateMediaProxyURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("invalid media proxy URL %q — must be an http:// or https:// URL with a host", raw)
 	}
 	return nil
+}
+
+// phpSingleQuoted escapes s for use inside a single-quoted PHP string.
+func phpSingleQuoted(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s)
 }
 
 // writeMediaProxyPlugin drops a small mu-plugin into the site that
@@ -174,7 +181,7 @@ func writeMediaProxyPlugin(dir, proxyURL string) error {
 	if err != nil {
 		return fmt.Errorf("could not read embedded media-proxy template: %w", err)
 	}
-	content := strings.ReplaceAll(string(tmpl), "{{PROXY_URL}}", strings.TrimRight(proxyURL, "/"))
+	content := strings.ReplaceAll(string(tmpl), "{{PROXY_URL}}", phpSingleQuoted(strings.TrimRight(proxyURL, "/")))
 	path := filepath.Join(muDir, mediaProxyFileName)
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		return fmt.Errorf("could not write mu-plugin: %w", err)

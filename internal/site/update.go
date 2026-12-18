@@ -62,7 +62,7 @@ func update(args []string, env Environment, v Versions) error {
 	}
 
 	if php != "" {
-		phpOpts, err := buildablePHPOptions(env, v)
+		phpOpts, err := v.BuildablePHP(env)
 		if err != nil {
 			return err
 		}
@@ -115,6 +115,10 @@ func update(args []string, env Environment, v Versions) error {
 		// No "is it already this version" check needed here — wp-cli's
 		// own `core update` is a safe no-op if it already is.
 		if err := env.WP(dir, []string{"core", "update", "--version=" + wp, "--force"}); err != nil {
+			return err
+		}
+		// New code may need a newer database schema than the one in place.
+		if err := env.WP(dir, []string{"core", "update-db"}); err != nil {
 			return err
 		}
 	}

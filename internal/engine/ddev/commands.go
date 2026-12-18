@@ -1,6 +1,9 @@
 package ddev
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 func (Env) Configure(dir string, opts ConfigureOptions) error {
 	return run(dir, "config",
@@ -34,7 +37,7 @@ func (Env) WPOutput(dir string, args []string) (string, error) {
 }
 
 func (Env) ImportDB(dir, src string) error {
-	return run(dir, "import-db", "--src="+src)
+	return run(dir, "import-db", "--file="+src)
 }
 
 func (Env) ExportDB(dir, dest string) error {
@@ -47,4 +50,32 @@ func (Env) AddOn(dir, name string) error {
 
 func (Env) RemoveAddOn(dir, name string) error {
 	return run(dir, "add-on", "remove", name)
+}
+
+// ProjectDir returns the directory of the ddev project called name, if ddev
+// knows of one anywhere on this machine.
+func (Env) ProjectDir(name string) (string, bool, error) {
+	out, err := output(".", "list", "-j")
+	if err != nil {
+		return "", false, fmt.Errorf("could not list ddev projects: %w", err)
+	}
+	return findProject([]byte(out), name)
+}
+
+func findProject(listJSON []byte, name string) (string, bool, error) {
+	var parsed struct {
+		Raw []struct {
+			Name    string `json:"name"`
+			AppRoot string `json:"approot"`
+		} `json:"raw"`
+	}
+	if err := json.Unmarshal(listJSON, &parsed); err != nil {
+		return "", false, fmt.Errorf("could not parse ddev's project list: %w", err)
+	}
+	for _, p := range parsed.Raw {
+		if p.Name == name {
+			return p.AppRoot, true, nil
+		}
+	}
+	return "", false, nil
 }

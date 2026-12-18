@@ -22,12 +22,10 @@ func NewVersions(c cache.Cache) *Versions {
 	return &Versions{cache: c}
 }
 
-// PHP returns the set of PHP versions that currently exist upstream,
-// latest-first: the 3 most recent patch-less versions of the current
-// major, plus the 2 most recent of the previous major (e.g.
-// 8.5/8.4/8.3, 7.4/7.3).
+// PHP returns every PHP version that exists upstream, latest first. Use
+// BuildablePHP for the ones that can actually be used.
 func (v *Versions) PHP() ([]string, error) {
-	if cached, ok := v.cache.Get("php", 24*time.Hour); ok {
+	if cached, ok := v.cache.Get("php-releases", 24*time.Hour); ok {
 		return cached, nil
 	}
 
@@ -37,6 +35,9 @@ func (v *Versions) PHP() ([]string, error) {
 		return nil, fmt.Errorf("failed to fetch PHP versions from endoflife.date: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("failed to fetch PHP versions from endoflife.date: %s", resp.Status)
+	}
 
 	var parsed struct {
 		Result struct {
@@ -67,11 +68,7 @@ func (v *Versions) PHP() ([]string, error) {
 		return versionLess(versions[j], versions[i])
 	})
 
-	// Show the 3 most recent versions of the current major, plus the 2
-	// most recent versions of the previous major.
-	versions = latestNPerMajor(versions, []int{3, 2})
-
-	if err := v.cache.Set("php", versions); err != nil {
+	if err := v.cache.Set("php-releases", versions); err != nil {
 		output.Warn("could not write versions cache: %v", err)
 	}
 	return versions, nil
@@ -117,6 +114,9 @@ func (v *Versions) WordPress() ([]string, error) {
 		return nil, fmt.Errorf("failed to fetch WordPress versions: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("failed to fetch WordPress versions: %s", resp.Status)
+	}
 
 	dec := json.NewDecoder(resp.Body)
 
@@ -175,7 +175,7 @@ func (v *Versions) Webserver() []string {
 // ClearCache removes the cached PHP/WordPress version lists so the next
 // call to PHP() or WordPress() re-fetches from the network.
 func (v *Versions) ClearCache() error {
-	if err := v.cache.Delete("php"); err != nil {
+	if err := v.cache.Delete("php-releases"); err != nil {
 		return err
 	}
 	if err := v.cache.Delete("wp"); err != nil {
@@ -244,10 +244,11 @@ func (v *Versions) list(args []string, env Environment) error {
 		}
 	}
 
-	php, err := v.buildablePHP(env)
+	buildable, err := v.BuildablePHP(env)
 	if err != nil {
 		return err
 	}
+	php := v.PHPChoices(buildable)
 	wp, err := v.WordPress()
 	if err != nil {
 		return err
@@ -274,9 +275,9 @@ func (v *Versions) list(args []string, env Environment) error {
 	return nil
 }
 
-// buildablePHP intersects PHP() (what exists upstream) with
-// env.SupportedPHPVersions() (what the active engine can build).
-func (v *Versions) buildablePHP(env Environment) ([]string, error) {
+// BuildablePHP returns the PHP versions that both exist upstream and can be
+// built by env, latest first. Any of them is valid to ask for.
+func (v *Versions) BuildablePHP(env Environment) ([]string, error) {
 	candidates, err := v.PHP()
 	if err != nil {
 		return nil, err
@@ -285,20 +286,34 @@ func (v *Versions) buildablePHP(env Environment) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	supportedSet := make(map[string]bool, len(supported))
-	for _, s := range supported {
-		supportedSet[s] = true
-	}
-	var result []string
-	for _, c := range candidates {
-		if supportedSet[c] {
-			result = append(result, c)
-		}
-	}
+	result := intersect(candidates, supported)
 	if len(result) == 0 {
 		return nil, fmt.Errorf("no PHP versions are both current upstream and supported by this environment — try 'wpdev versions clear-cache' if this seems wrong")
 	}
 	return result, nil
+}
+
+// PHPChoices narrows a latest-first list to what's worth offering in a
+// picker: the 3 newest of the current major and the 2 newest of the one
+// before. It must be applied after BuildablePHP, so versions the engine
+// can't build don't take up places.
+func (v *Versions) PHPChoices(buildable []string) []string {
+	return latestNPerMajor(buildable, []int{3, 2})
+}
+
+// intersect keeps the entries of ordered that also appear in other.
+func intersect(ordered, other []string) []string {
+	in := make(map[string]bool, len(other))
+	for _, o := range other {
+		in[o] = true
+	}
+	var result []string
+	for _, o := range ordered {
+		if in[o] {
+			result = append(result, o)
+		}
+	}
+	return result
 }
 
 // versionLess compares two "MAJOR.MINOR"-style version strings numerically
