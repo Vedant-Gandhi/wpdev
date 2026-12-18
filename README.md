@@ -159,9 +159,11 @@ Set up automatically by both install scripts; run these directly if you ever nee
 ## Getting rid of it
 
 ```
-wpdev uninstall           # removes the binary + man page
-wpdev uninstall --purge   # also deletes your sites and ~/.wpdev — your actual sites!
+wpdev uninstall           # removes wpdev itself; your sites stay
+wpdev uninstall --purge   # also PERMANENTLY deletes every site and snapshot
 ```
+
+A plain `uninstall` removes only the program and its man page. With `--purge`, every site in `~/wpdev-sites` (or `$WPDEV_SITES_ROOT`) is deleted with its files and database, along with `~/.wpdev`, which holds your snapshots. It asks for confirmation first, and there is no undo.
 
 ## More details
 
