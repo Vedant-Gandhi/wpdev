@@ -6,12 +6,22 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+
+	"wpdev/internal/preflight"
 )
 
-// run streams stdout/stderr live.
+// We only check for Docker when a command needs it, so help and completion work with it off.
+var checkEnv = sync.OnceValue(preflight.CheckSuitableEnv)
+
+func (Env) Ready() error { return checkEnv() }
+
 func run(dir string, args ...string) error {
 	if dir == "" {
 		return fmt.Errorf("internal error: ddev.run called with empty dir")
+	}
+	if err := checkEnv(); err != nil {
+		return err
 	}
 	cmd := exec.Command("ddev", args...)
 	cmd.Dir = dir
@@ -21,12 +31,18 @@ func run(dir string, args ...string) error {
 	return cmd.Run()
 }
 
-// output returns stdout only, so stray stderr noise (e.g. Xdebug) never
-// corrupts a caller that's parsing the result.
+// Only stdout is returned, so warnings on stderr don't end up in what the caller is parsing.
 func output(dir string, args ...string) (string, error) {
 	if dir == "" {
 		return "", fmt.Errorf("internal error: ddev.output called with empty dir")
 	}
+	if err := checkEnv(); err != nil {
+		return "", err
+	}
+	return capture(dir, args...)
+}
+
+func capture(dir string, args ...string) (string, error) {
 	cmd := exec.Command("ddev", args...)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer

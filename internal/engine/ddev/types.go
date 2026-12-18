@@ -1,6 +1,10 @@
 package ddev
 
-import "wpdev/internal/cache"
+import (
+	"strings"
+
+	"wpdev/internal/cache"
+)
 
 type Env struct {
 	cache cache.Cache
@@ -12,10 +16,26 @@ type ConfigureOptions struct {
 	WebserverType string
 	Database      string
 	XDebugEnabled bool
+
+	AdditionalHostnames []string
 }
 
 type ServiceStatus struct {
-	Status string
+	Status       string
+	Host         string
+	ExposedPorts string
+	URL          string
+}
+
+func (s ServiceStatus) Address() string {
+	if s.URL != "" {
+		return s.URL
+	}
+	if s.ExposedPorts == "" {
+		return s.Host
+	}
+	port, _, _ := strings.Cut(s.ExposedPorts, ",")
+	return s.Host + ":" + port
 }
 
 type SiteStatus struct {
@@ -25,8 +45,10 @@ type SiteStatus struct {
 	Webserver     string
 	XDebugEnabled bool
 	PrimaryURL    string
-	MailpitURL    string
-	Services      map[string]ServiceStatus
+	// AdditionalHostnames are the extra names the project answers to, as ddev is configured.
+	AdditionalHostnames []string
+	MailpitURL          string
+	Services            map[string]ServiceStatus
 }
 
 func New(c cache.Cache) Env {

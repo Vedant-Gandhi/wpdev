@@ -2,19 +2,13 @@ package service
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"wpdev/internal/output"
+	"wpdev/internal/project"
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
 )
 
-// Environment is the narrow slice of dev-tooling operations this package
-// actually needs — declared here, by the caller, per Go convention.
-// service only ever adds/removes add-ons and restarts, so that's all it
-// asks for, even though the concrete implementation (ddev.Env) can
-// do much more.
 type Environment interface {
 	AddOn(dir, name string) error
 	RemoveAddOn(dir, name string) error
@@ -22,33 +16,6 @@ type Environment interface {
 }
 
 var validServices = []string{"redis", "elasticsearch"}
-
-func addonName(service string) string {
-	switch service {
-	case "redis":
-		return "ddev/ddev-redis"
-	case "elasticsearch":
-		return "ddev/ddev-elasticsearch"
-	default:
-		return ""
-	}
-}
-
-func sitesRoot() string {
-	if v := os.Getenv("WPDEV_SITES_ROOT"); v != "" {
-		return v
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "wpdev-sites")
-}
-
-func requireProject(slug string) (string, error) {
-	dir := filepath.Join(sitesRoot(), slug)
-	if _, err := os.Stat(filepath.Join(dir, ".ddev")); err != nil {
-		return "", fmt.Errorf("no ddev project found for slug %q at %s", slug, dir)
-	}
-	return dir, nil
-}
 
 func printServiceUsage() {
 	output.Usage(
@@ -60,8 +27,6 @@ func printServiceUsage() {
 	)
 }
 
-// Run dispatches `wpdev service <subcommand>`. env is supplied by the
-// caller (main), which owns constructing the concrete implementation.
 func Run(args []string, env Environment) error {
 	if len(args) == 0 {
 		printServiceUsage()
@@ -121,11 +86,11 @@ func toggle(args []string, adding bool, env Environment) error {
 		return err
 	}
 
-	dir, err := requireProject(slug)
+	dir, err := project.Require(slug)
 	if err != nil {
 		return err
 	}
-	addon := addonName(service)
+	addon := project.AddonFor(service)
 
 	if adding {
 		if err := env.AddOn(dir, addon); err != nil {
@@ -135,6 +100,15 @@ func toggle(args []string, adding bool, env Environment) error {
 		if err := env.RemoveAddOn(dir, addon); err != nil {
 			return err
 		}
+	}
+	if m, err := project.LoadMeta(dir); err == nil {
+		m.SetService(service, adding)
+		if err := project.SaveMeta(dir, *m); err != nil {
+			output.Warn("could not save site metadata: %v", err)
+		}
+	}
+	if _, err := project.KeepNetworkConfig(dir); err != nil {
+		output.Warn("could not protect wp-config.php from ddev: %v", err)
 	}
 	if err := env.Restart(dir); err != nil {
 		return err

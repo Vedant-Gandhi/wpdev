@@ -4,15 +4,16 @@ import (
 	crand "crypto/rand"
 	"fmt"
 	"math/big"
+	"os"
+	"path/filepath"
 
+	"wpdev/internal/output"
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
 )
 
 func boolPtr(b bool) *bool { return &b }
 
-// nextArg returns args[i+1] along with the advanced index, erroring instead
-// of panicking if the flag at args[i] has no following value.
 func nextArg(args []string, i int) (string, int, error) {
 	if i+1 >= len(args) {
 		return "", i, fmt.Errorf("flag %q requires a value", args[i])
@@ -20,8 +21,6 @@ func nextArg(args []string, i int) (string, int, error) {
 	return args[i+1], i + 1, nil
 }
 
-// resolveBool resolves a tri-state --flag/--no-flag pair against an
-// explicit flag value, --yes (uses def), or an interactive prompt.
 func resolveBool(flagVal *bool, label string, yes bool, def bool) bool {
 	if flagVal != nil {
 		return *flagVal
@@ -45,35 +44,34 @@ func resolve(current, label string, opts []string, yes bool, defaultVal string) 
 	return prompt.SelectOne(label, opts)
 }
 
-// buildablePHPOptions returns the PHP versions that both currently exist
-// upstream (ver.PHP(), sourced from endoflife.date — engine-agnostic)
-// and that env can actually build (env.SupportedPHPVersions() — ddev's
-// own knowledge today, a different engine's own knowledge later). The
-// intersection is what's safe to offer in a picker or validate a --php
-// flag against; order follows ver.PHP()'s latest-first ordering.
-func buildablePHPOptions(env Environment, ver Versions) ([]string, error) {
-	candidates, err := ver.PHP()
+// ddev tracks projects by name, so reusing one would make later commands hit the other project.
+func requireFreeSlug(slug string, env Environment) error {
+	dir := siteDir(slug)
+	if _, err := os.Stat(dir); err == nil {
+		return fmt.Errorf("a site directory already exists at %s", dir)
+	}
+	other, found, err := env.ProjectDir(slug)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	supported, err := env.SupportedPHPVersions()
-	if err != nil {
-		return nil, err
+	if found {
+		return fmt.Errorf("ddev already has a project named %q at %s — pick another slug", slug, other)
 	}
-	supportedSet := make(map[string]bool, len(supported))
-	for _, v := range supported {
-		supportedSet[v] = true
-	}
-	var result []string
-	for _, v := range candidates {
-		if supportedSet[v] {
-			result = append(result, v)
+	return nil
+}
+
+// Only call this for a folder the current run created, because it deletes the whole thing.
+func discardPartialSite(dir string, env Environment) {
+	output.Warn("removing the unfinished site at %s", dir)
+	if _, err := os.Stat(filepath.Join(dir, ".ddev", "config.yaml")); err == nil {
+		if err := env.Delete(dir); err != nil {
+			output.Warn("could not delete the ddev project, leaving %s in place: %v", dir, err)
+			return
 		}
 	}
-	if len(result) == 0 {
-		return nil, fmt.Errorf("no PHP versions are both current upstream and supported by this environment — try 'wpdev versions clear-cache' if this seems wrong")
+	if err := os.RemoveAll(dir); err != nil {
+		output.Warn("could not remove %s: %v", dir, err)
 	}
-	return result, nil
 }
 
 func generatePassword(n int) string {

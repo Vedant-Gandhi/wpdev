@@ -9,25 +9,18 @@ import (
 	"wpdev/internal/doctor"
 	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
-	"wpdev/internal/preflight"
 	"wpdev/internal/service"
 	"wpdev/internal/site"
 	"wpdev/internal/uninstall"
 	"wpdev/internal/versions"
 )
 
-// command describes one top-level subcommand: its name, help text, and the
-// handler to invoke. usage() and main()'s dispatch both read from the same
-// list, so adding a command means adding one entry where it's built.
 type command struct {
 	name string
 	desc string
 	run  func(args []string) error
 }
 
-// usage prints the top-level help text, including the COMMANDS list built
-// from commands — passed in rather than read from a package global, since
-// commands itself depends on env and can only be built inside main().
 func usage(commands []command) {
 	fmt.Println("wpdev: A ddev-based WordPress dev environment manager")
 	fmt.Println()
@@ -57,12 +50,6 @@ func main() {
 
 	env := ddev.New(c)
 	v := versions.NewVersions(c)
-
-	if err := preflight.CheckSuitableEnv(); err != nil {
-		fmt.Fprintln(os.Stderr, output.Error("%v", err))
-		os.Exit(1)
-	}
-	preflight.CheckConflict()
 
 	commands := []command{
 		{"site", "Manage WordPress sites (create, list, start, stop, delete, ssh, exec, wp, login, db, media-proxy, clone, update, snapshot)",

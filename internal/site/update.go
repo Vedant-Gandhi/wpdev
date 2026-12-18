@@ -6,6 +6,7 @@ import (
 
 	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
+	"wpdev/internal/project"
 	"wpdev/internal/validate"
 )
 
@@ -62,7 +63,7 @@ func update(args []string, env Environment, v Versions) error {
 	}
 
 	if php != "" {
-		phpOpts, err := buildablePHPOptions(env, v)
+		phpOpts, err := v.BuildablePHP(env)
 		if err != nil {
 			return err
 		}
@@ -92,9 +93,6 @@ func update(args []string, env Environment, v Versions) error {
 			fmt.Printf("Already on PHP %s, nothing to do.\n", php)
 		} else {
 			fmt.Printf("Updating PHP %s -> %s...\n", cfg.PHPVersion, php)
-			// db/webserver/xdebug passed through unchanged — Configure
-			// takes the full set every time, so this only actually
-			// changes what we explicitly override here.
 			if err := env.Configure(dir, ddev.ConfigureOptions{
 				ProjectName:   slug,
 				PHPVersion:    php,
@@ -104,6 +102,7 @@ func update(args []string, env Environment, v Versions) error {
 			}); err != nil {
 				return err
 			}
+			shieldNetworkConfig(dir)
 			if err := env.Restart(dir); err != nil {
 				return err
 			}
@@ -112,9 +111,14 @@ func update(args []string, env Environment, v Versions) error {
 
 	if wp != "" {
 		fmt.Printf("Updating WordPress to %s...\n", wp)
-		// No "is it already this version" check needed here — wp-cli's
-		// own `core update` is a safe no-op if it already is.
 		if err := env.WP(dir, []string{"core", "update", "--version=" + wp, "--force"}); err != nil {
+			return err
+		}
+		updateDB := []string{"core", "update-db"}
+		if _, ok := project.ReadNetwork(dir); ok {
+			updateDB = append(updateDB, "--network")
+		}
+		if err := env.WP(dir, updateDB); err != nil {
 			return err
 		}
 	}

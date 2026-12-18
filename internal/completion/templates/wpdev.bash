@@ -1,8 +1,4 @@
-# wpdev bash completion
-#
-# Install (pick one):
-#   wpdev completion bash | sudo tee /etc/bash_completion.d/wpdev > /dev/null
-#   echo 'source <(wpdev completion bash)' >> ~/.bashrc
+# wpdev bash completion. To load it in your shell, run: source <(wpdev completion bash)
 
 _wpdev_site_slugs() {
 	local dir="${WPDEV_SITES_ROOT:-$HOME/wpdev-sites}"
@@ -18,23 +14,21 @@ _wpdev_snapshot_names() {
 	compgen -W "$(command ls -1 "$dir" 2>/dev/null)" -- "$cur"
 }
 
-# Flags whose *value* has a fixed, completable set of options.
 _wpdev_flag_value_options() {
 	case "$1" in
 		--webserver) echo "nginx-fpm apache-fpm" ;;
+		--multisite-type|--type) echo "subdomain subdirectory" ;;
 		--db) echo "mysql:8.0 mysql:5.7 mariadb:10.11 mariadb:10.4" ;;
 		--service) echo "redis elasticsearch" ;;
 		--shell) echo "bash zsh" ;;
 	esac
 }
 
-# Flags that take a value with no sensible static completion (free text) —
-# listed so we know to stop and offer nothing, rather than falling through
-# to subcommand/flag suggestions.
+# These take free text, so we suggest nothing after them.
 _wpdev_is_freetext_flag() {
 	case "$1" in
 		--title|--admin-user|--admin-email|--admin-password|--media-proxy| \
-		--search-replace|--user|--php|--wp) return 0 ;;
+		--search-replace|--user|--php|--wp|--subsite) return 0 ;;
 		*) return 1 ;;
 	esac
 }
@@ -46,25 +40,33 @@ _wpdev_completions() {
 	prev="${COMP_WORDS[COMP_CWORD-1]}"
 
 	local top_cmds="site service doctor versions completion uninstall help"
-	local site_subs="create list start stop delete ssh exec wp login db media-proxy clone update snapshot repair"
+	local site_subs="create list start stop delete ssh exec wp login db media-proxy clone update snapshot repair convert subsite"
+	local subsite_subs="add list remove"
 	local service_subs="add remove"
 	local versions_subs="list clear-cache"
 	local db_subs="import export"
 	local mediaproxy_subs="set show remove"
 	local snapshot_subs="create list restore delete"
 	local completion_subs="bash zsh"
-	local create_flags="--php --wp --db --webserver --title --admin-user --admin-email --admin-password --media-proxy --elasticsearch --no-elasticsearch --redis --no-redis --phpmyadmin --no-phpmyadmin --xdebug --no-xdebug -y --yes"
+	local create_flags="--php --wp --db --webserver --title --admin-user --admin-email --admin-password --media-proxy --multisite --no-multisite --multisite-type --elasticsearch --no-elasticsearch --redis --no-redis --phpmyadmin --no-phpmyadmin --xdebug --no-xdebug -y --yes"
 	local delete_flags="--force -f"
 	local login_flags="--user"
 	local db_import_flags="--search-replace"
 	local update_flags="--php --wp"
+	local convert_flags="--type -y --yes"
+	local list_flags="--json --slug"
+	local db_export_flags="--subsite"
+	local subsite_add_flags="--title"
+	local subsite_remove_flags="--force -f"
 	local service_flags="--service"
 	local uninstall_flags="--purge"
 
-	# --- Flag-value completion, checked first regardless of position -------
-	# e.g. `wpdev site create foo --webserver <TAB>` should offer
-	# nginx-fpm/apache-fpm no matter how deep in the command line we are.
+	# Flag values are completed first, wherever the flag appears.
 	local value_opts
+	if [[ "$prev" == "--slug" ]]; then
+		COMPREPLY=( $(_wpdev_site_slugs "$cur") )
+		return
+	fi
 	value_opts="$(_wpdev_flag_value_options "$prev")"
 	if [[ -n "$value_opts" ]]; then
 		COMPREPLY=( $(compgen -W "$value_opts" -- "$cur") )
@@ -75,8 +77,6 @@ _wpdev_completions() {
 		return
 	fi
 
-	# --- Flag completion for commands that accept flags anywhere -----------
-	# (not just immediately after the subcommand)
 	if [[ "$cur" == -* ]]; then
 		if [[ "${COMP_WORDS[1]}" == "site" ]]; then
 			case "${COMP_WORDS[2]}" in
@@ -96,7 +96,26 @@ _wpdev_completions() {
 					COMPREPLY=( $(compgen -W "$update_flags" -- "$cur") )
 					return
 					;;
+				convert)
+					COMPREPLY=( $(compgen -W "$convert_flags" -- "$cur") )
+					return
+					;;
+				list)
+					COMPREPLY=( $(compgen -W "$list_flags" -- "$cur") )
+					return
+					;;
+				subsite)
+					case "${COMP_WORDS[3]}" in
+						add) COMPREPLY=( $(compgen -W "$subsite_add_flags" -- "$cur") ) ;;
+						remove) COMPREPLY=( $(compgen -W "$subsite_remove_flags" -- "$cur") ) ;;
+					esac
+					return
+					;;
 			esac
+			if [[ "${COMP_WORDS[2]}" == "db" && "${COMP_WORDS[3]}" == "export" ]]; then
+				COMPREPLY=( $(compgen -W "$db_export_flags" -- "$cur") )
+				return
+			fi
 			if [[ "${COMP_WORDS[2]}" == "db" && "${COMP_WORDS[3]}" == "import" ]]; then
 				COMPREPLY=( $(compgen -W "$db_import_flags" -- "$cur") )
 				return
@@ -113,8 +132,6 @@ _wpdev_completions() {
 			return
 		fi
 	fi
-
-	# --- Positional subcommand/slug completion ------------------------------
 
 	case "$COMP_CWORD" in
 		1)
@@ -134,7 +151,7 @@ _wpdev_completions() {
 			case "${COMP_WORDS[1]}" in
 				site)
 					case "${COMP_WORDS[2]}" in
-						start|stop|delete|ssh|exec|wp|login|clone|update|repair)
+						start|stop|delete|ssh|exec|wp|login|clone|update|repair|convert)
 							COMPREPLY=( $(_wpdev_site_slugs "$cur") ) ;;
 						db)
 							COMPREPLY=( $(compgen -W "$db_subs" -- "$cur") ) ;;
@@ -142,6 +159,8 @@ _wpdev_completions() {
 							COMPREPLY=( $(compgen -W "$mediaproxy_subs" -- "$cur") ) ;;
 						snapshot)
 							COMPREPLY=( $(compgen -W "$snapshot_subs" -- "$cur") ) ;;
+						subsite)
+							COMPREPLY=( $(compgen -W "$subsite_subs" -- "$cur") ) ;;
 						create)
 							COMPREPLY=( $(compgen -W "$create_flags" -- "$cur") ) ;;
 					esac
@@ -157,14 +176,12 @@ _wpdev_completions() {
 		4)
 			if [[ "${COMP_WORDS[1]}" == "site" ]]; then
 				case "${COMP_WORDS[2]}" in
-					db|media-proxy|snapshot)
+					db|media-proxy|snapshot|subsite)
 						COMPREPLY=( $(_wpdev_site_slugs "$cur") ) ;;
 				esac
 			fi
 			;;
 		5)
-			# `site snapshot restore|delete <slug> <name>` — complete
-			# against that site's actual snapshot names.
 			if [[ "${COMP_WORDS[1]}" == "site" && "${COMP_WORDS[2]}" == "snapshot" ]]; then
 				case "${COMP_WORDS[3]}" in
 					restore|delete)

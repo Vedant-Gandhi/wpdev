@@ -4,7 +4,6 @@ import (
 	"github.com/AlecAivazis/survey/v2"
 )
 
-// SelectOne shows an arrow-key-navigable menu and returns the chosen option.
 func SelectOne(label string, options []string) (string, error) {
 	var choice string
 	prompt := &survey.Select{
@@ -17,8 +16,6 @@ func SelectOne(label string, options []string) (string, error) {
 	return choice, nil
 }
 
-// AskText prompts for free text input, returning defaultVal if the user
-// just presses enter.
 func AskText(label, defaultVal string) (string, error) {
 	var answer string
 	prompt := &survey.Input{
@@ -31,14 +28,10 @@ func AskText(label, defaultVal string) (string, error) {
 	return answer, nil
 }
 
-// Confirm asks a yes/no question, defaulting to No.
 func Confirm(question string) bool {
 	return ConfirmDefault(question, false)
 }
 
-// ConfirmDefault asks a yes/no question with a caller-specified default,
-// used so we can default some prompts to Yes (phpMyAdmin, XDebug) and
-// others to No (Elasticsearch, Redis).
 func ConfirmDefault(question string, def bool) bool {
 	var ok bool
 	prompt := &survey.Confirm{

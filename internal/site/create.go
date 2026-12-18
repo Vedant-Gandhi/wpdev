@@ -8,6 +8,7 @@ import (
 
 	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
+	"wpdev/internal/project"
 	"wpdev/internal/prompt"
 	"wpdev/internal/validate"
 )
@@ -17,7 +18,7 @@ func printCreateUsage() {
 		"Usage: wpdev site create <slug> [flags]",
 		"",
 		"Any flag left out is prompted for interactively, in this order:",
-		"  title -> php -> wp -> db -> webserver -> elasticsearch -> redis -> phpmyadmin -> xdebug -> media-proxy",
+		"  title -> php -> wp -> db -> webserver -> multisite -> elasticsearch -> redis -> phpmyadmin -> xdebug -> media-proxy",
 		"",
 		"Flags:",
 		"  --title <text>                  Site title",
@@ -29,6 +30,8 @@ func printCreateUsage() {
 		"  --admin-email <email>           default: wpdev@<slug>.ddev.site",
 		"  --admin-password <pass>         default: randomly generated",
 		"  --media-proxy <url>             production domain to fall back to for missing uploads",
+		"  --multisite / --no-multisite            default: no",
+		"  --multisite-type <subdomain|subdirectory>  default: subdomain, implies --multisite",
 		"  --elasticsearch / --no-elasticsearch    default: no",
 		"  --redis / --no-redis                    default: no",
 		"  --phpmyadmin / --no-phpmyadmin           default: yes",
@@ -37,13 +40,14 @@ func printCreateUsage() {
 		"",
 		"Example:",
 		"  wpdev site create myblog --php 8.3 --wp 6.7 --redis -y",
+		"  wpdev site create mynetwork --multisite -y",
 	)
 }
 
-func create(args []string, env Environment, v Versions) error {
-	var slug, php, wp, db, webserver, title, adminUser, adminEmail, adminPass, mediaProxy string
+func create(args []string, env Environment, v Versions) (err error) {
+	var slug, php, wp, db, webserver, title, adminUser, adminEmail, adminPass, mediaProxy, networkType string
 	var yes bool
-	var elasticsearch, redis, phpmyadmin, xdebug *bool
+	var multisite, elasticsearch, redis, phpmyadmin, xdebug *bool
 
 	i := 0
 	for i < len(args) {
@@ -67,6 +71,12 @@ func create(args []string, env Environment, v Versions) error {
 			adminPass, i, err = nextArg(args, i)
 		case "--media-proxy":
 			mediaProxy, i, err = nextArg(args, i)
+		case "--multisite":
+			multisite = boolPtr(true)
+		case "--no-multisite":
+			multisite = boolPtr(false)
+		case "--multisite-type":
+			networkType, i, err = nextArg(args, i)
 		case "-y", "--yes":
 			yes = true
 		case "--elasticsearch":
@@ -108,12 +118,24 @@ func create(args []string, env Environment, v Versions) error {
 		return err
 	}
 
-	dir := siteDir(slug)
-	if _, err := os.Stat(dir); err == nil {
-		return fmt.Errorf("a site directory already exists at %s", dir)
+	if err := env.Ready(); err != nil {
+		return err
 	}
+	if err := requireFreeSlug(slug, env); err != nil {
+		return err
+	}
+	if networkType != "" {
+		if err := validate.InList(networkType, project.NetworkTypes); err != nil {
+			return err
+		}
+		if multisite != nil && !*multisite {
+			return fmt.Errorf("--multisite-type can't be used with --no-multisite")
+		}
+		multisite = boolPtr(true)
+	}
+	dir := siteDir(slug)
 
-	phpOpts, err := buildablePHPOptions(env, v)
+	buildablePHP, err := v.BuildablePHP(env)
 	if err != nil {
 		return err
 	}
@@ -123,18 +145,6 @@ func create(args []string, env Environment, v Versions) error {
 	}
 	dbOpts := v.DB()
 	webOpts := v.Webserver()
-
-	// Prompt order:
-	// 1. Site title
-	// 2. PHP version
-	// 3. WordPress version
-	// 4. Database
-	// 5. Webserver
-	// 6. Elasticsearch (default no)
-	// 7. Redis (default no)
-	// 8. phpMyAdmin (default yes)
-	// 9. XDebug (default yes)
-	// 10. Media proxy URL (default skip)
 
 	if title == "" {
 		if yes {
@@ -147,9 +157,17 @@ func create(args []string, env Environment, v Versions) error {
 		}
 	}
 
-	php, err = resolve(php, "PHP version", phpOpts, yes, phpOpts[0])
-	if err != nil {
-		return err
+	// --php takes any version that can be built, while the picker only offers a short list.
+	if php != "" {
+		if err := validate.InList(php, buildablePHP); err != nil {
+			return err
+		}
+	} else {
+		choices := v.PHPChoices(buildablePHP)
+		php, err = resolve(php, "PHP version", choices, yes, choices[0])
+		if err != nil {
+			return err
+		}
 	}
 	wp, err = resolve(wp, "WordPress version", wpOpts, yes, wpOpts[0])
 	if err != nil {
@@ -165,13 +183,19 @@ func create(args []string, env Environment, v Versions) error {
 		return err
 	}
 
+	if resolveBool(multisite, "Do you want Multisite?", yes, false) {
+		networkType, err = resolve(networkType, "Multisite type", project.NetworkTypes, yes, project.Subdomain)
+		if err != nil {
+			return err
+		}
+	}
+
 	useElasticsearch := resolveBool(elasticsearch, "Do you want Elasticsearch?", yes, false)
 	useRedis := resolveBool(redis, "Do you want Redis?", yes, false)
 	usePHPMyAdmin := resolveBool(phpmyadmin, "Do you want phpMyAdmin?", yes, true)
 	useXDebug := resolveBool(xdebug, "Do you want XDebug?", yes, true)
 
 	if mediaProxy == "" && !yes {
-		var err error
 		mediaProxy, err = prompt.AskText("Media proxy URL (production domain to fall back to for missing uploads, blank to skip)", "")
 		if err != nil {
 			return err
@@ -194,10 +218,24 @@ func create(args []string, env Environment, v Versions) error {
 		adminPass = generatePassword(16)
 	}
 
-	fmt.Printf("Creating %q (php=%s wp=%s db=%s webserver=%s)...\n", slug, php, wp, db, webserver)
+	kind := ""
+	var hostnames []string
+	if networkType != "" {
+		kind = " multisite=" + networkType
+	}
+	if networkType == project.Subdomain {
+		hostnames = []string{"*." + slug}
+	}
+	fmt.Printf("Creating %q (php=%s wp=%s db=%s webserver=%s%s)...\n", slug, php, wp, db, webserver, kind)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	installed := false
+	defer func() {
+		if err != nil && !installed {
+			discardPartialSite(dir, env)
+		}
+	}()
 
 	if err := env.Configure(dir, ddev.ConfigureOptions{
 		ProjectName:   slug,
@@ -205,6 +243,8 @@ func create(args []string, env Environment, v Versions) error {
 		WebserverType: webserver,
 		Database:      db,
 		XDebugEnabled: useXDebug,
+
+		AdditionalHostnames: hostnames,
 	}); err != nil {
 		return err
 	}
@@ -214,20 +254,32 @@ func create(args []string, env Environment, v Versions) error {
 	if err := env.WP(dir, []string{"core", "download", "--version=" + wp, "--force"}); err != nil {
 		return err
 	}
-	if err := env.WP(dir, []string{"config", "create",
-		"--dbname=db", "--dbuser=db", "--dbpass=db", "--dbhost=db", "--force",
-	}); err != nil {
+	// We leave wp-config.php to ddev, so WordPress follows whichever port it actually got.
+	status, err := env.Status(dir)
+	if err != nil {
 		return err
 	}
-	if err := env.WP(dir, []string{"core", "install",
-		"--url=https://" + slug + ".ddev.site",
+	if status.PrimaryURL == "" {
+		return fmt.Errorf("ddev did not report a URL for %q", slug)
+	}
+	installArgs := []string{
 		"--title=" + title,
 		"--admin_user=" + adminUser,
 		"--admin_password=" + adminPass,
 		"--admin_email=" + adminEmail,
-	}); err != nil {
+	}
+	if networkType == "" {
+		err = env.WP(dir, append([]string{"core", "install", "--url=" + status.PrimaryURL}, installArgs...))
+	} else {
+		err = installNetwork(env, dir, networkType, status.PrimaryURL, installArgs)
+		if err == nil {
+			err = writeNetworkFiles(dir, networkType, webserver)
+		}
+	}
+	if err != nil {
 		return err
 	}
+	installed = true // the site works now, so keep it even if something below fails on failures are warnings, the site works
 
 	if usePHPMyAdmin {
 		fmt.Println("Adding phpMyAdmin...")
@@ -250,9 +302,10 @@ func create(args []string, env Environment, v Versions) error {
 			useElasticsearch = false
 		}
 	}
-	if usePHPMyAdmin || useRedis || useElasticsearch {
+	// nginx only picks up new rewrite rules on a restart.
+	if usePHPMyAdmin || useRedis || useElasticsearch || networkType == project.Subdirectory {
 		if err := env.Restart(dir); err != nil {
-			output.Warn("restart after adding add-ons failed: %v", err)
+			output.Warn("restart failed: %v", err)
 		}
 	}
 

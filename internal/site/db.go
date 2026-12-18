@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"wpdev/internal/output"
+	"wpdev/internal/project"
 	"wpdev/internal/validate"
 )
 
@@ -19,7 +22,7 @@ func printDbUsage() {
 		"",
 		"Subcommands:",
 		"  import <slug> <path-or-url> [--search-replace old,new]",
-		"  export <slug> [output-path]",
+		"  export <slug> [output-path] [--subsite <name-or-id>]",
 	)
 }
 
@@ -40,13 +43,15 @@ func printDbImportUsage() {
 
 func printDbExportUsage() {
 	output.Usage(
-		"Usage: wpdev site db export <slug> [output-path]",
+		"Usage: wpdev site db export <slug> [output-path] [--subsite <name-or-id>]",
 		"",
 		"Defaults to <slug>-<timestamp>.sql.gz in the current directory if no output-path is given.",
+		"",
+		"Flags:",
+		"  --subsite <name-or-id>   export only that subsite's tables, from a multisite network",
 	)
 }
 
-// dbCmd dispatches `wpdev site db <import|export>`.
 func dbCmd(args []string, env Environment) error {
 	if len(args) == 0 {
 		printDbUsage()
@@ -65,7 +70,6 @@ func dbCmd(args []string, env Environment) error {
 	}
 }
 
-// dbImport imports a database dump into a site. The source can be a local file path or an http(s) URL
 func dbImport(args []string, env Environment) error {
 	var slug, source, searchReplace string
 	i := 0
@@ -107,6 +111,9 @@ func dbImport(args []string, env Environment) error {
 			return fmt.Errorf("--search-replace requires both a search and a replace value, e.g. --search-replace old.example.com,new.example.com")
 		}
 		searchFrom, searchTo = parts[0], parts[1]
+		if err := checkSearchReplaceValues(searchFrom, searchTo); err != nil {
+			return err
+		}
 	}
 
 	dir, err := requireProject(slug)
@@ -123,6 +130,11 @@ func dbImport(args []string, env Environment) error {
 		}
 		defer os.Remove(localPath)
 	} else {
+		// ddev runs from the site folder, so relative paths need resolving first.
+		localPath, err = filepath.Abs(source)
+		if err != nil {
+			return err
+		}
 		if _, err := os.Stat(localPath); err != nil {
 			return fmt.Errorf("no file found at %s", localPath)
 		}
@@ -133,11 +145,16 @@ func dbImport(args []string, env Environment) error {
 		return err
 	}
 
+	// An imported network still points at wherever it was exported from.
+	if _, ok := project.ReadNetwork(dir); ok {
+		if err := alignNetwork(env, dir); err != nil {
+			return fmt.Errorf("database imported, but the network couldn't be moved to this site: %w", err)
+		}
+	}
+
 	if searchReplace != "" {
 		fmt.Println("Running search-replace...")
-		// "--" stops wp-cli from parsing searchFrom/searchTo as flags if
-		// either happens to start with a dash.
-		if err := env.WP(dir, []string{"search-replace", "--all-tables", "--precise", "--", searchFrom, searchTo}); err != nil {
+		if err := env.WP(dir, searchReplaceArgs(searchFrom, searchTo)); err != nil {
 			return err
 		}
 	}
@@ -146,7 +163,37 @@ func dbImport(args []string, env Environment) error {
 	return nil
 }
 
-// downloadToTemp fetches a URL to a temp file, preserving the source's extension (.sql, .sql.gz, .tar.gz, ...).
+// Don't add a "--" separator here, because wp-cli would treat it as the text to search for.
+func searchReplaceArgs(from, to string) []string {
+	return []string{"search-replace", from, to, "--all-tables", "--precise"}
+}
+
+func checkSearchReplaceValues(values ...string) error {
+	for _, v := range values {
+		if strings.HasPrefix(v, "--") {
+			return fmt.Errorf("can't search-replace %q: wp-cli reads values starting with \"--\" as flags", v)
+		}
+	}
+	return nil
+}
+
+func dumpExtension(rawURL string) string {
+	p := rawURL
+	if u, err := url.Parse(rawURL); err == nil {
+		p = u.Path
+	}
+	p = strings.ToLower(p)
+	for _, ext := range []string{".sql.gz", ".tar.gz", ".tar.bz2", ".tar.xz"} {
+		if strings.HasSuffix(p, ext) {
+			return ext
+		}
+	}
+	if ext := path.Ext(p); ext != "" {
+		return ext
+	}
+	return ".sql"
+}
+
 func downloadToTemp(url string) (string, error) {
 	client := &http.Client{Timeout: 5 * time.Minute}
 	resp, err := client.Get(url)
@@ -158,17 +205,7 @@ func downloadToTemp(url string) (string, error) {
 		return "", fmt.Errorf("unexpected status %s", resp.Status)
 	}
 
-	ext := filepath.Ext(url)
-	if strings.Contains(url, ".sql.gz") {
-		ext = ".sql.gz"
-	} else if strings.Contains(url, ".tar.gz") {
-		ext = ".tar.gz"
-	}
-	if ext == "" {
-		ext = ".sql"
-	}
-
-	f, err := os.CreateTemp("", "wpdev-import-*"+ext)
+	f, err := os.CreateTemp("", "wpdev-import-*"+dumpExtension(url))
 	if err != nil {
 		return "", err
 	}
@@ -181,13 +218,29 @@ func downloadToTemp(url string) (string, error) {
 	return f.Name(), nil
 }
 
-// dbExport exports a site's database to a local file. Defaults to  <slug>-<timestamp>.sql.gz in the current directory if no path is given.
 func dbExport(args []string, env Environment) error {
-	if len(args) < 1 {
+	var slug, outPath, subsiteRef string
+	for i := 0; i < len(args); i++ {
+		var err error
+		switch {
+		case args[i] == "--subsite":
+			if subsiteRef, i, err = nextArg(args, i); err != nil {
+				return err
+			}
+		case strings.HasPrefix(args[i], "-"):
+			printDbExportUsage()
+			fmt.Printf("\nUnrecognized flag: %s\n", args[i])
+			return nil
+		case slug == "":
+			slug = args[i]
+		default:
+			outPath = args[i]
+		}
+	}
+	if slug == "" {
 		printDbExportUsage()
 		return nil
 	}
-	slug := args[0]
 	if err := validate.Slug(slug); err != nil {
 		return err
 	}
@@ -196,11 +249,15 @@ func dbExport(args []string, env Environment) error {
 		return err
 	}
 
-	outPath := ""
-	if len(args) > 1 {
-		outPath = args[1]
-	} else {
+	if subsiteRef != "" {
+		return exportSubsite(env, slug, subsiteRef, outPath)
+	}
+	if outPath == "" {
 		outPath = fmt.Sprintf("%s-%s.sql.gz", slug, time.Now().Format("20060102-150405"))
+	}
+	outPath, err = filepath.Abs(outPath)
+	if err != nil {
+		return err
 	}
 
 	fmt.Println("Exporting database...")

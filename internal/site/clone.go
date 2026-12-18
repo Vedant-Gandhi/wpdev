@@ -2,6 +2,7 @@ package site
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
+	"wpdev/internal/project"
 	"wpdev/internal/validate"
 )
 
@@ -18,15 +20,15 @@ func printCloneUsage() {
 		"",
 		"Duplicates an existing site's files, database, and wpdev settings",
 		"(PHP/WP/DB/webserver version, XDebug, phpMyAdmin, Redis, Elasticsearch,",
-		"media proxy) under a new slug. A fresh set of admin credentials from",
-		"the source site is copied over as-is.",
+		"media proxy) under a new slug. The source site must be running, and its",
+		"admin credentials are copied over as they are.",
 		"",
 		"Example:",
 		"  wpdev site clone myblog myblog-staging",
 	)
 }
 
-func clone(args []string, env Environment) error {
+func clone(args []string, env Environment) (err error) {
 	if len(args) < 2 {
 		printCloneUsage()
 		return nil
@@ -51,9 +53,30 @@ func clone(args []string, env Environment) error {
 		return fmt.Errorf("no saved metadata for %q — was it created by wpdev? can't clone its config safely", srcSlug)
 	}
 
+	if err := env.Ready(); err != nil {
+		return err
+	}
+	if err := requireFreeSlug(newSlug, env); err != nil {
+		return err
+	}
 	newDir := siteDir(newSlug)
-	if _, err := os.Stat(newDir); err == nil {
-		return fmt.Errorf("a site directory already exists at %s", newDir)
+
+	fmt.Printf("Reading %q's current config...\n", srcSlug)
+	src, err := env.Status(srcDir)
+	if err != nil {
+		return err
+	}
+	if src.Status != "running" {
+		return fmt.Errorf("%q is not running — start it with: wpdev site start %s", srcSlug, srcSlug)
+	}
+	if src.PHPVersion == "" || src.Webserver == "" || src.Database == "" || src.PrimaryURL == "" {
+		return fmt.Errorf("could not determine %q's current config from ddev", srcSlug)
+	}
+
+	network, isNetwork := project.ReadNetwork(srcDir)
+	var hostnames []string
+	if isNetwork && network.Type == project.Subdomain {
+		hostnames = []string{"*." + newSlug}
 	}
 
 	fmt.Printf("Exporting %q's database...\n", srcSlug)
@@ -71,33 +94,36 @@ func clone(args []string, env Environment) error {
 	if err := os.MkdirAll(newDir, 0o755); err != nil {
 		return err
 	}
+	installed := false
+	defer func() {
+		if err != nil && !installed {
+			discardPartialSite(newDir, env)
+		}
+	}()
 	if err := copyDir(srcDir, newDir); err != nil {
 		return fmt.Errorf("failed to copy site files: %w", err)
 	}
-	// The source's own ddev config (project name, container state) doesn't
-	// apply to the clone — it gets a fresh one below via env.Configure.
+	// The clone gets its own ddev config below, so the copied one has to go.
 	if err := os.RemoveAll(filepath.Join(newDir, ".ddev")); err != nil {
-		output.Warn("could not remove copied .ddev config: %v", err)
-	}
-
-	fmt.Printf("Reading %q's current config...\n", srcSlug)
-	srcCfg, err := env.Status(srcDir)
-	if err != nil {
-		return err
-	}
-	if srcCfg.PHPVersion == "" || srcCfg.Webserver == "" || srcCfg.Database == "" {
-		return fmt.Errorf("could not determine %q's current PHP/database/webserver config from ddev — is it running?", srcSlug)
+		return fmt.Errorf("could not remove copied .ddev config: %w", err)
 	}
 
 	fmt.Printf("Configuring %q...\n", newSlug)
 	if err := env.Configure(newDir, ddev.ConfigureOptions{
 		ProjectName:   newSlug,
-		PHPVersion:    srcCfg.PHPVersion,
-		WebserverType: srcCfg.Webserver,
-		Database:      srcCfg.Database,
-		XDebugEnabled: srcCfg.XDebugEnabled,
+		PHPVersion:    src.PHPVersion,
+		WebserverType: src.Webserver,
+		Database:      src.Database,
+		XDebugEnabled: src.XDebugEnabled,
+
+		AdditionalHostnames: hostnames,
 	}); err != nil {
 		return err
+	}
+	if isNetwork {
+		if err := writeNetworkFiles(newDir, network.Type, src.Webserver); err != nil {
+			return err
+		}
 	}
 	if err := env.Start(newDir); err != nil {
 		return err
@@ -107,44 +133,48 @@ func clone(args []string, env Environment) error {
 	if err := env.ImportDB(newDir, dbDump.Name()); err != nil {
 		return err
 	}
+	installed = true // the site works now, so keep it even if something below fails on failures are warnings, the site works
 
+	dst, err := env.Status(newDir)
+	if err != nil {
+		return err
+	}
 	fmt.Println("Updating site URLs in the database...")
-	oldURL := "https://" + srcSlug + ".ddev.site"
-	newURL := "https://" + newSlug + ".ddev.site"
-	if err := env.WP(newDir, []string{"search-replace", "--all-tables", "--precise", "--", oldURL, newURL}); err != nil {
-		output.Warn("search-replace failed, site URLs may still point at %q: %v", srcSlug, err)
-	}
-
-	if srcMeta.PHPMyAdmin {
-		fmt.Println("Adding phpMyAdmin...")
-		if err := env.AddOn(newDir, "ddev/ddev-phpmyadmin"); err != nil {
-			output.Warn("could not add phpMyAdmin: %v", err)
-			srcMeta.PHPMyAdmin = false
+	if isNetwork {
+		if err := alignNetwork(env, newDir); err != nil {
+			output.Warn("could not move the network, try 'wpdev site repair %s': %v", newSlug, err)
 		}
-	}
-	if srcMeta.Redis {
-		fmt.Println("Adding Redis...")
-		if err := env.AddOn(newDir, "ddev/ddev-redis"); err != nil {
-			output.Warn("could not add Redis: %v", err)
-			srcMeta.Redis = false
-		}
-	}
-	if srcMeta.Elasticsearch {
-		fmt.Println("Adding Elasticsearch...")
-		if err := env.AddOn(newDir, "ddev/ddev-elasticsearch"); err != nil {
-			output.Warn("could not add Elasticsearch: %v", err)
-			srcMeta.Elasticsearch = false
-		}
-	}
-	if srcMeta.PHPMyAdmin || srcMeta.Redis || srcMeta.Elasticsearch {
-		if err := env.Restart(newDir); err != nil {
-			output.Warn("restart after adding add-ons failed: %v", err)
+	} else {
+		for _, r := range urlReplacements(src.PrimaryURL, dst.PrimaryURL) {
+			if err := env.WP(newDir, searchReplaceArgs(r[0], r[1])); err != nil {
+				output.Warn("search-replace failed, site URLs may still point at %q: %v", srcSlug, err)
+				break
+			}
 		}
 	}
 
 	newMeta := *srcMeta
 	newMeta.Slug = newSlug
 	newMeta.CreatedAt = time.Now()
+	added := false
+	for _, a := range project.Addons {
+		_, wanted := src.Services[a.Service]
+		if wanted {
+			fmt.Printf("Adding %s...\n", a.Service)
+			if err := env.AddOn(newDir, a.Name); err != nil {
+				output.Warn("could not add %s: %v", a.Service, err)
+				wanted = false
+			}
+		}
+		newMeta.SetService(a.Service, wanted)
+		added = added || wanted
+	}
+	if added {
+		if err := env.Restart(newDir); err != nil {
+			output.Warn("restart after adding add-ons failed: %v", err)
+		}
+	}
+
 	if err := saveMeta(newDir, newMeta); err != nil {
 		output.Warn("could not save site metadata: %v", err)
 	}
@@ -153,7 +183,21 @@ func clone(args []string, env Environment) error {
 	return nil
 }
 
-// copyDir copies the contents of src into dst
+// The pairs run from the most specific to the broadest, so each one only catches what's left.
+func urlReplacements(oldURL, newURL string) [][2]string {
+	o, errOld := url.Parse(oldURL)
+	n, errNew := url.Parse(newURL)
+	if errOld != nil || errNew != nil || o.Hostname() == "" || n.Hostname() == "" {
+		return nil
+	}
+	pairs := [][2]string{{oldURL, newURL}}
+	// Older sites saved their links without a port.
+	if o.Port() != "" {
+		pairs = append(pairs, [2]string{o.Scheme + "://" + o.Hostname(), newURL})
+	}
+	return append(pairs, [2]string{"//" + o.Hostname(), "//" + n.Hostname()})
+}
+
 func copyDir(src, dst string) error {
 	cmd := exec.Command("cp", "-a", src+"/.", dst)
 	cmd.Stdout = os.Stdout

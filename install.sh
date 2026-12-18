@@ -1,23 +1,11 @@
 #!/usr/bin/env bash
-#
-# install.sh — downloads a prebuilt wpdev binary from GitHub Releases and
-# installs it onto this machine. No Go, ddev, or Docker required locally
-# just to install the CLI itself.
-#
-# Usage:
-#   curl -fsSL https://raw.githubusercontent.com/<owner>/wpdev/main/install.sh | bash
-#   ./install.sh                # installs the latest release
-#   ./install.sh --version v1.2.3
-#
+# Installs a prebuilt wpdev release: the latest one, or the one given with --version.
 # To build from source instead, use install-source.sh.
-#
-# Safe to re-run (idempotent).
 
 set -euo pipefail
 IFS=$'\n\t'
 
-# TODO: replace with your actual GitHub owner/repo — must match
-# .goreleaser.yaml's release.github settings.
+# Keep this in step with release.github in .goreleaser.yaml.
 readonly GH_REPO="Vedant-Gandhi/wpdev"
 
 readonly BIN_NAME="wpdev"
@@ -34,8 +22,6 @@ die() {
 require_cmd() {
   command -v "$1" &>/dev/null || die "required command '$1' not found — please install it first"
 }
-
-# Parse args here.
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -63,16 +49,7 @@ fi
 require_cmd curl
 require_cmd tar
 
-# Detect platform here.
-#
-# Two independent functions, each echoing exactly one token, rather than
-# one function echoing "os arch" for `read -r os arch < <(...)` to split
-# back apart. That combined echo+read+process-substitution pattern is
-# where a real bug showed up in practice — os ended up holding the
-# entire "darwin arm64" string with arch left empty, producing a
-# malformed download URL. Plain `os="$(detect_os)"` command substitution
-# can't suffer that failure mode: each call captures exactly one value,
-# with no splitting step to go wrong.
+# Each of these prints a single word, so the two values can't get mixed up.
 
 detect_os() {
   case "$(uname -s)" in
@@ -94,8 +71,6 @@ os="$(detect_os)"
 arch="$(detect_arch)"
 echo "Detected platform: ${os}/${arch}"
 
-# Resolve the version to install here.
-
 tag="$VERSION"
 if [[ -z "$tag" ]]; then
   echo "Resolving latest release..."
@@ -104,18 +79,12 @@ if [[ -z "$tag" ]]; then
   [[ -n "$tag" ]] || die "could not determine latest release tag from $api_url"
 fi
 
-# Download the release here.
-
 asset="wpdev_${os}_${arch}.tar.gz"
 url="https://github.com/${GH_REPO}/releases/download/${tag}/${asset}"
 
 echo "Downloading wpdev ${tag} (${os}/${arch}) ..."
 
-# Not `local` — the EXIT trap below fires after the script's flow reaches
-# this point and keeps running, so this needs to stay in scope through to
-# actual script exit (a `local` inside a function would go out of scope
-# the moment that function returned, causing an "unbound variable" error
-# under `set -u` when the trap finally fires).
+# Not `local`, because the EXIT trap still needs it after the script has moved on.
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
@@ -124,8 +93,7 @@ if ! curl -fL --progress-bar "$url" -o "$tmp_dir/$asset"; then
 fi
 echo "✓ downloaded $asset"
 
-# Verify against checksums.txt if the release publishes one — skips
-# quietly if it's not there rather than failing the whole install.
+# A release without checksums.txt still installs, we just skip the check.
 checksums_url="https://github.com/${GH_REPO}/releases/download/${tag}/checksums.txt"
 if curl -fsSL "$checksums_url" -o "$tmp_dir/checksums.txt" 2>/dev/null; then
   if command -v sha256sum &>/dev/null; then
@@ -147,15 +115,11 @@ tar -xzf "$tmp_dir/$asset" -C "$tmp_dir"
 [[ -x "$tmp_dir/$BIN_NAME" ]] || die "downloaded archive did not contain an executable '$BIN_NAME'"
 echo "✓ extracted archive"
 
-# Install the binary here.
-
 echo "Installing binary to $BIN_DEST (you may be asked for your password)..."
 sudo mkdir -p "$(dirname "$BIN_DEST")"
 sudo cp "$tmp_dir/$BIN_NAME" "$BIN_DEST"
 sudo chmod 755 "$BIN_DEST"
 echo "✓ binary installed"
-
-# Install the man page here.
 
 if [[ -f "$tmp_dir/man/wpdev.1" ]]; then
   sudo mkdir -p "$MAN_DIR"
@@ -166,16 +130,7 @@ else
   echo "⚠ man page not found in release archive, skipping"
 fi
 
-# Set up shell completion here.
-#
-# Best-effort, two tiers per shell:
-#   1. Drop into a system-wide completions directory if one exists (works
-#      for every shell session, no rc-file edit needed).
-#   2. Otherwise, append a `source <(...)` line to the person's own rc
-#      file — idempotent, checked before appending so re-running this
-#      script doesn't duplicate it.
-# Non-fatal either way; worst case they run `wpdev completion bash|zsh`
-# manually.
+# Use the system completion folder if there is one, otherwise add a line to your shell's rc file.
 
 install_bash_completion() {
   local dest
@@ -233,14 +188,10 @@ install_zsh_completion() {
   fi
 }
 
-# Set up runtime dirs here, so first run doesn't need extra prompts.
-
 echo "Setting up ~/wpdev-sites and ~/.wpdev/cache..."
 mkdir -p "$HOME/wpdev-sites"
 umask 077
 mkdir -p "$HOME/.wpdev/cache"
-
-# Verify the install here.
 
 hash -r 2>/dev/null || true
 

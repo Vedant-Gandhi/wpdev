@@ -13,7 +13,6 @@ import (
 	"wpdev/internal/output"
 )
 
-// Provides versions for WordPress and PHP
 type Versions struct {
 	cache cache.Cache
 }
@@ -22,12 +21,8 @@ func NewVersions(c cache.Cache) *Versions {
 	return &Versions{cache: c}
 }
 
-// PHP returns the set of PHP versions that currently exist upstream,
-// latest-first: the 3 most recent patch-less versions of the current
-// major, plus the 2 most recent of the previous major (e.g.
-// 8.5/8.4/8.3, 7.4/7.3).
 func (v *Versions) PHP() ([]string, error) {
-	if cached, ok := v.cache.Get("php", 24*time.Hour); ok {
+	if cached, ok := v.cache.Get("php-releases", 24*time.Hour); ok {
 		return cached, nil
 	}
 
@@ -37,6 +32,9 @@ func (v *Versions) PHP() ([]string, error) {
 		return nil, fmt.Errorf("failed to fetch PHP versions from endoflife.date: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("failed to fetch PHP versions from endoflife.date: %s", resp.Status)
+	}
 
 	var parsed struct {
 		Result struct {
@@ -62,25 +60,18 @@ func (v *Versions) PHP() ([]string, error) {
 		return nil, fmt.Errorf("no usable PHP version entries in endoflife.date response — format may have changed")
 	}
 
-	// Latest first, overall.
 	sort.Slice(versions, func(i, j int) bool {
 		return versionLess(versions[j], versions[i])
 	})
 
-	// Show the 3 most recent versions of the current major, plus the 2
-	// most recent versions of the previous major.
-	versions = latestNPerMajor(versions, []int{3, 2})
-
-	if err := v.cache.Set("php", versions); err != nil {
+	if err := v.cache.Set("php-releases", versions); err != nil {
 		output.Warn("could not write versions cache: %v", err)
 	}
 	return versions, nil
 }
 
-// latestNPerMajor walks a latest-first version list and takes counts[0]
-// entries from the first (highest) major version encountered, counts[1]
-// from the next distinct major, and so on. Assumes versions is already
-// sorted latest-first.
+// Takes counts[0] versions from the newest major, counts[1] from the next, and so on.
+// The list has to be sorted latest first.
 func latestNPerMajor(versions []string, counts []int) []string {
 	var result []string
 	majorIdx := -1
@@ -105,8 +96,6 @@ func latestNPerMajor(versions []string, counts []int) []string {
 	return result
 }
 
-// WordPress returns the 6 most recent versions from WordPress.org's
-// stable-check API, latest first.
 func (v *Versions) WordPress() ([]string, error) {
 	if cached, ok := v.cache.Get("wp", 24*time.Hour); ok {
 		return cached, nil
@@ -117,10 +106,12 @@ func (v *Versions) WordPress() ([]string, error) {
 		return nil, fmt.Errorf("failed to fetch WordPress versions: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("failed to fetch WordPress versions: %s", resp.Status)
+	}
 
 	dec := json.NewDecoder(resp.Body)
 
-	// Consume opening '{'
 	if _, err := dec.Token(); err != nil {
 		return nil, fmt.Errorf("failed to parse WordPress version data: %w", err)
 	}
@@ -148,9 +139,7 @@ func (v *Versions) WordPress() ([]string, error) {
 		return nil, fmt.Errorf("no WordPress versions found")
 	}
 
-	// The API's key ordering is oldest -> newest, so the newest 6 are the
-	// last 6 keys. Reverse them so the returned slice is latest-first,
-	// matching PHP() and what we want to display to the user.
+	// The API lists the oldest first, so the newest versions are at the end.
 	if len(versions) > 6 {
 		versions = versions[len(versions)-6:]
 	}
@@ -172,10 +161,8 @@ func (v *Versions) Webserver() []string {
 	return []string{"nginx-fpm", "apache-fpm"}
 }
 
-// ClearCache removes the cached PHP/WordPress version lists so the next
-// call to PHP() or WordPress() re-fetches from the network.
 func (v *Versions) ClearCache() error {
-	if err := v.cache.Delete("php"); err != nil {
+	if err := v.cache.Delete("php-releases"); err != nil {
 		return err
 	}
 	if err := v.cache.Delete("wp"); err != nil {
@@ -184,15 +171,10 @@ func (v *Versions) ClearCache() error {
 	return nil
 }
 
-// Environment is the one thing this package needs from whatever engine
-// is in use — declared here, by the caller, per Go convention. Without
-// this, `wpdev versions list` would show every PHP version that exists
-// upstream, including ones the active engine can't actually build.
 type Environment interface {
 	SupportedPHPVersions() ([]string, error)
 }
 
-// Run handles the `wpdev versions` command.
 func (v *Versions) Run(args []string, env Environment) error {
 	if len(args) == 0 {
 		printVersionsUsage()
@@ -228,7 +210,6 @@ func printVersionsUsage() {
 	)
 }
 
-// versionsJSON is list's --json shape.
 type versionsJSON struct {
 	PHP       []string `json:"php"`
 	WordPress []string `json:"wordpress"`
@@ -244,10 +225,11 @@ func (v *Versions) list(args []string, env Environment) error {
 		}
 	}
 
-	php, err := v.buildablePHP(env)
+	buildable, err := v.BuildablePHP(env)
 	if err != nil {
 		return err
 	}
+	php := v.PHPChoices(buildable)
 	wp, err := v.WordPress()
 	if err != nil {
 		return err
@@ -274,9 +256,7 @@ func (v *Versions) list(args []string, env Environment) error {
 	return nil
 }
 
-// buildablePHP intersects PHP() (what exists upstream) with
-// env.SupportedPHPVersions() (what the active engine can build).
-func (v *Versions) buildablePHP(env Environment) ([]string, error) {
+func (v *Versions) BuildablePHP(env Environment) ([]string, error) {
 	candidates, err := v.PHP()
 	if err != nil {
 		return nil, err
@@ -285,25 +265,32 @@ func (v *Versions) buildablePHP(env Environment) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	supportedSet := make(map[string]bool, len(supported))
-	for _, s := range supported {
-		supportedSet[s] = true
-	}
-	var result []string
-	for _, c := range candidates {
-		if supportedSet[c] {
-			result = append(result, c)
-		}
-	}
+	result := intersect(candidates, supported)
 	if len(result) == 0 {
 		return nil, fmt.Errorf("no PHP versions are both current upstream and supported by this environment — try 'wpdev versions clear-cache' if this seems wrong")
 	}
 	return result, nil
 }
 
-// versionLess compares two "MAJOR.MINOR"-style version strings numerically
-// across an arbitrary number of dot-separated segments, e.g. "8.10" sorts
-// after "8.9", and "6.4.3" compares correctly against "6.4".
+// Narrow the list only after filtering, so versions ddev can't build don't take up places.
+func (v *Versions) PHPChoices(buildable []string) []string {
+	return latestNPerMajor(buildable, []int{3, 2})
+}
+
+func intersect(ordered, other []string) []string {
+	in := make(map[string]bool, len(other))
+	for _, o := range other {
+		in[o] = true
+	}
+	var result []string
+	for _, o := range ordered {
+		if in[o] {
+			result = append(result, o)
+		}
+	}
+	return result
+}
+
 func versionLess(a, b string) bool {
 	pa := strings.Split(a, ".")
 	pb := strings.Split(b, ".")

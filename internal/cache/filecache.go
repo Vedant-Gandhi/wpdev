@@ -8,13 +8,12 @@ import (
 	"time"
 )
 
-// A single entry for json
 type entry struct {
 	Value     []string  `json:"value"`
 	WrittenAt time.Time `json:"written_at"`
 }
 
-// Stores the JSON file. It protects from OS level concurrent writes to different keys but not the same.
+// Writes to different keys are safe side by side, but two writers on the same key aren't guarded.
 type FileCache struct {
 	dir string
 }
