@@ -29,31 +29,21 @@ add_action('template_redirect', function () {
 	}
 	$path = rawurldecode($path);
 
-	if (strpos($path, '/wp-content/uploads/') !== 0) {
+	// Subdirectory networks put the site's name in front of the path.
+	if (!preg_match('#^(?:/[_0-9a-zA-Z-]+)?(/wp-content/uploads/[A-Za-z0-9/_\-.]+)$#', $path, $matches)) {
 		return;
 	}
+	$path = $matches[1];
 
 	// Only plain upload paths are allowed into the redirect target.
-	if (
-		strpos($path, '..') !== false ||
-		strpos($path, "\0") !== false ||
-		!preg_match('#^/wp-content/uploads/[A-Za-z0-9/_\-.]+$#', $path)
-	) {
+	if (strpos($path, '..') !== false || strpos($path, "\0") !== false) {
 		return;
 	}
 
 	$relative = substr($path, strlen('/wp-content/uploads'));
 
-	$upload_dir = wp_get_upload_dir();
-	if (!empty($upload_dir['basedir'])) {
-		$basedir_normalized = wp_normalize_path($upload_dir['basedir']);
-		$local_path = wp_normalize_path($upload_dir['basedir'] . $relative);
-		if (strpos($local_path, $basedir_normalized . '/') !== 0) {
-			return;
-		}
-		if (file_exists($local_path)) {
-			return;
-		}
+	if (file_exists(wp_normalize_path(WP_CONTENT_DIR . '/uploads' . $relative))) {
+		return;
 	}
 
 	$target = esc_url_raw(WPDEV_MEDIA_PROXY_URL . '/wp-content/uploads' . $relative);

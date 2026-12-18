@@ -3,6 +3,8 @@ package ddev
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -62,5 +64,49 @@ func TestConfigXDebug(t *testing.T) {
 	write("config.local.yaml", "xdebug_enabled: false\n")
 	if configXDebug(dir) {
 		t.Error("override should win")
+	}
+}
+
+func TestConfigArgsHostnames(t *testing.T) {
+	if got := configArgs(ConfigureOptions{}); slices.ContainsFunc(got, func(a string) bool {
+		return strings.HasPrefix(a, "--additional-hostnames")
+	}) {
+		t.Errorf("unexpected hostnames: %q", got)
+	}
+	got := configArgs(ConfigureOptions{AdditionalHostnames: []string{"*.blog"}})
+	if !slices.Contains(got, "--additional-hostnames=*.blog") {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestWPCommandKeepsArgumentsIntact(t *testing.T) {
+	got := wpCommand([]string{"option", "update", "name", `It's $HOME "q" ; rm -rf /`, ""})
+	if len(got) != 3 || got[0] != "exec" || got[1] != "-q" {
+		t.Fatalf("got %q", got)
+	}
+	if !strings.Contains(got[2], `'It'\''s $HOME "q" ; rm -rf /' ''`) {
+		t.Errorf("arguments not quoted: %s", got[2])
+	}
+	for _, want := range []string{"XDEBUG_MODE=off", "WP_DEBUG=false", "~E_DEPRECATED"} {
+		if !strings.Contains(got[2], want) {
+			t.Errorf("missing %q in %s", want, got[2])
+		}
+	}
+}
+
+func TestParseYAMLList(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text string
+		want []string
+	}{
+		"block":  {"name: a\nadditional_hostnames:\n    - '*.a'\n    - other\nadditional_fqdns: []\n", []string{"*.a", "other"}},
+		"flow":   {"additional_hostnames: [\"*.a\", b]\n", []string{"*.a", "b"}},
+		"empty":  {"additional_hostnames: []\nx: 1\n", nil},
+		"absent": {"name: a\n", nil},
+	} {
+		got, _ := parseYAMLList(tc.text, "additional_hostnames")
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %q, want %q", name, got, tc.want)
+		}
 	}
 }

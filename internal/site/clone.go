@@ -73,6 +73,12 @@ func clone(args []string, env Environment) (err error) {
 		return fmt.Errorf("could not determine %q's current config from ddev", srcSlug)
 	}
 
+	network, isNetwork := project.ReadNetwork(srcDir)
+	var hostnames []string
+	if isNetwork && network.Type == project.Subdomain {
+		hostnames = []string{"*." + newSlug}
+	}
+
 	fmt.Printf("Exporting %q's database...\n", srcSlug)
 	dbDump, err := os.CreateTemp("", "wpdev-clone-*.sql.gz")
 	if err != nil {
@@ -109,8 +115,15 @@ func clone(args []string, env Environment) (err error) {
 		WebserverType: src.Webserver,
 		Database:      src.Database,
 		XDebugEnabled: src.XDebugEnabled,
+
+		AdditionalHostnames: hostnames,
 	}); err != nil {
 		return err
+	}
+	if isNetwork {
+		if err := writeNetworkFiles(newDir, network.Type, src.Webserver); err != nil {
+			return err
+		}
 	}
 	if err := env.Start(newDir); err != nil {
 		return err
@@ -127,10 +140,16 @@ func clone(args []string, env Environment) (err error) {
 		return err
 	}
 	fmt.Println("Updating site URLs in the database...")
-	for _, r := range urlReplacements(src.PrimaryURL, dst.PrimaryURL) {
-		if err := env.WP(newDir, searchReplaceArgs(r[0], r[1])); err != nil {
-			output.Warn("search-replace failed, site URLs may still point at %q: %v", srcSlug, err)
-			break
+	if isNetwork {
+		if err := alignNetwork(env, newDir); err != nil {
+			output.Warn("could not move the network, try 'wpdev site repair %s': %v", newSlug, err)
+		}
+	} else {
+		for _, r := range urlReplacements(src.PrimaryURL, dst.PrimaryURL) {
+			if err := env.WP(newDir, searchReplaceArgs(r[0], r[1])); err != nil {
+				output.Warn("search-replace failed, site URLs may still point at %q: %v", srcSlug, err)
+				break
+			}
 		}
 	}
 

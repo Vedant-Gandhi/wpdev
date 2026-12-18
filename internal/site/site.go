@@ -29,6 +29,7 @@ type Environment interface {
 	SupportedPHPVersions() ([]string, error)
 	ProjectDir(name string) (string, bool, error)
 	Ready() error
+	Sync(dir string) error
 }
 
 type Versions interface {
@@ -78,13 +79,17 @@ func Run(args []string, env Environment, v Versions) error {
 	case "media-proxy":
 		return mediaProxyCmd(rest)
 	case "repair":
-		return repair(rest)
+		return repair(rest, env)
 	case "clone":
 		return clone(rest, env)
 	case "update":
 		return update(rest, env, v)
 	case "snapshot":
 		return snapshotCmd(rest, env)
+	case "convert":
+		return convert(rest, env)
+	case "subsite":
+		return subsiteCmd(rest, env)
 	default:
 		printSiteUsage()
 		fmt.Printf("\nUnrecognized subcommand: %s\n", sub)
@@ -97,8 +102,8 @@ func printSiteUsage() {
 		"Usage: wpdev site <subcommand> ...",
 		"",
 		"Subcommands:",
-		"  create <slug> [flags]              create a new WordPress site",
-		"  list [--json]                       list all sites",
+		"  create <slug> [flags]              create a new WordPress site or multisite network",
+		"  list [--json] [--slug <slug>]       list all sites, or just one",
 		"  start <slug>                        start a stopped site",
 		"  stop <slug>                         stop a running site",
 		"  delete <slug> [--force]             delete a site and its database",
@@ -108,9 +113,11 @@ func printSiteUsage() {
 		"  login <slug> [--user <name>]        generate a one-time login link",
 		"  db import|export <slug> ...         import or export the database",
 		"  media-proxy set|show|remove <slug>  manage the missing-uploads proxy",
-		"  repair <slug>                       re-write wpdev's generated mu-plugins for the site",
+		"  repair <slug>                       restore wpdev's generated files and network address",
 		"  clone <slug> <new-slug>             duplicate a site's files, database, and settings",
 		"  update <slug> [--php V] [--wp V]    change PHP/WordPress version on an existing site",
+		"  convert <slug> [--type <t>]         turn a single site into a multisite network",
+		"  subsite add|list|remove <slug> ...  manage the sites inside a network",
 		"  snapshot create|list|restore|delete <slug> ...   local DB+uploads snapshots",
 		"",
 		"Run any subcommand with no arguments to see its specific usage.",
@@ -138,6 +145,13 @@ func printSiteInfoWithStatus(dir string, m meta, env Environment, status ddev.Si
 		fmt.Printf("  Site:        %s\n", url)
 		fmt.Printf("  WP Admin:    %s\n", adminURL(url))
 	}
+	network, isNetwork := project.ReadNetwork(dir)
+	if isNetwork {
+		fmt.Printf("  Multisite:   %s\n", network.Type)
+		if url != "" {
+			fmt.Printf("  Network:     %s\n", networkAdminURL(url))
+		}
+	}
 	fmt.Printf("  Login:       %s / %s\n", m.AdminUser, m.AdminPassword)
 	fmt.Printf("  Email:       %s\n", m.AdminEmail)
 
@@ -146,6 +160,19 @@ func printSiteInfoWithStatus(dir string, m meta, env Environment, status ddev.Si
 			fmt.Printf("  Login URL:   %s\n", loginURL)
 		} else {
 			output.Warn("could not generate login URL: %v", err)
+		}
+		if isNetwork {
+			if sites, err := subsiteURLs(env, dir); err != nil {
+				output.Warn("could not list the network's sites: %v", err)
+			} else {
+				for i, s := range sites {
+					label := ""
+					if i == 0 {
+						label = "Sites:"
+					}
+					fmt.Printf("  %-12s %s\n", label, s)
+				}
+			}
 		}
 	}
 

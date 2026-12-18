@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"wpdev/internal/output"
+	"wpdev/internal/project"
 	"wpdev/internal/validate"
 )
 
@@ -21,7 +22,7 @@ func printDbUsage() {
 		"",
 		"Subcommands:",
 		"  import <slug> <path-or-url> [--search-replace old,new]",
-		"  export <slug> [output-path]",
+		"  export <slug> [output-path] [--subsite <name-or-id>]",
 	)
 }
 
@@ -42,9 +43,12 @@ func printDbImportUsage() {
 
 func printDbExportUsage() {
 	output.Usage(
-		"Usage: wpdev site db export <slug> [output-path]",
+		"Usage: wpdev site db export <slug> [output-path] [--subsite <name-or-id>]",
 		"",
 		"Defaults to <slug>-<timestamp>.sql.gz in the current directory if no output-path is given.",
+		"",
+		"Flags:",
+		"  --subsite <name-or-id>   export only that subsite's tables, from a multisite network",
 	)
 }
 
@@ -141,6 +145,13 @@ func dbImport(args []string, env Environment) error {
 		return err
 	}
 
+	// An imported network still points at wherever it was exported from.
+	if _, ok := project.ReadNetwork(dir); ok {
+		if err := alignNetwork(env, dir); err != nil {
+			return fmt.Errorf("database imported, but the network couldn't be moved to this site: %w", err)
+		}
+	}
+
 	if searchReplace != "" {
 		fmt.Println("Running search-replace...")
 		if err := env.WP(dir, searchReplaceArgs(searchFrom, searchTo)); err != nil {
@@ -208,11 +219,28 @@ func downloadToTemp(url string) (string, error) {
 }
 
 func dbExport(args []string, env Environment) error {
-	if len(args) < 1 {
+	var slug, outPath, subsiteRef string
+	for i := 0; i < len(args); i++ {
+		var err error
+		switch {
+		case args[i] == "--subsite":
+			if subsiteRef, i, err = nextArg(args, i); err != nil {
+				return err
+			}
+		case strings.HasPrefix(args[i], "-"):
+			printDbExportUsage()
+			fmt.Printf("\nUnrecognized flag: %s\n", args[i])
+			return nil
+		case slug == "":
+			slug = args[i]
+		default:
+			outPath = args[i]
+		}
+	}
+	if slug == "" {
 		printDbExportUsage()
 		return nil
 	}
-	slug := args[0]
 	if err := validate.Slug(slug); err != nil {
 		return err
 	}
@@ -221,10 +249,10 @@ func dbExport(args []string, env Environment) error {
 		return err
 	}
 
-	outPath := ""
-	if len(args) > 1 {
-		outPath = args[1]
-	} else {
+	if subsiteRef != "" {
+		return exportSubsite(env, slug, subsiteRef, outPath)
+	}
+	if outPath == "" {
 		outPath = fmt.Sprintf("%s-%s.sql.gz", slug, time.Now().Format("20060102-150405"))
 	}
 	outPath, err = filepath.Abs(outPath)

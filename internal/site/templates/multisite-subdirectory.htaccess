@@ -1,0 +1,13 @@
+# BEGIN WordPress
+RewriteEngine On
+RewriteBase /
+RewriteRule ^index\.php$ - [L]
+RewriteRule ^([_0-9a-zA-Z-]+/)?wp-admin$ %{HTTP:X-Forwarded-Proto}://%{HTTP_HOST}/$1wp-admin/ [R=301,L]
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+# The subsite prefix is required here, or a missing file rewrites to itself forever.
+RewriteRule ^([_0-9a-zA-Z-]+/)(wp-(content|admin|includes).*) $2 [L]
+RewriteRule ^([_0-9a-zA-Z-]+/)(.*\.php)$ $2 [L]
+RewriteRule . index.php [L]
+# END WordPress

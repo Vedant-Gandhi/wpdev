@@ -21,8 +21,8 @@ on their own to see what each accepts.
 .TP
 .B site create \fIslug\fR [\fIflags\fR]
 Create a new site. Any flag left out is prompted for interactively, in
-this order: title, PHP, WordPress, database, webserver, Elasticsearch,
-Redis, phpMyAdmin, XDebug, media proxy URL.
+this order: title, PHP, WordPress, database, webserver, multisite,
+Elasticsearch, Redis, phpMyAdmin, XDebug, media proxy URL.
 .RS
 .TP
 .BI --title " text"
@@ -48,6 +48,12 @@ Admin account details. Defaults: user \fBwpdev\fR, a
 .BI --media-proxy " url"
 Production domain to redirect missing uploads to. Blank skips it.
 .TP
+.BR --multisite " | " --no-multisite
+Set up a multisite network. Default: no.
+.TP
+.BI --multisite-type " type"
+\fBsubdomain\fR (the default) or \fBsubdirectory\fR. Implies \fB--multisite\fR.
+.TP
 .BR --elasticsearch " | " --no-elasticsearch
 Default: no.
 .TP
@@ -64,11 +70,12 @@ Default: yes.
 Skip all prompts, use defaults for anything not given as a flag.
 .RE
 .TP
-.B site list \fR[\fB--json\fR]
+.B site list \fR[\fB--json\fR] [\fB--slug\fR \fIslug\fR]
 List all wpdev-managed sites: URL, wp-admin URL, admin credentials, a
 one-time login link (only for sites that are currently running), and
 whichever of phpMyAdmin/Redis/Elasticsearch/media proxy are configured.
 With \fB--json\fR, prints the same information as a JSON array instead.
+With \fB--slug\fR, lists only that site.
 .TP
 .B site start \fIslug\fR
 .TQ
@@ -101,9 +108,11 @@ runs \fBwp search-replace --all-tables --precise\fR immediately after
 import; both the search and replace values are required,
 comma-separated.
 .TP
-.B site db export \fIslug\fR [\fIoutput-path\fR]
+.B site db export \fIslug\fR [\fIoutput-path\fR] [\fB--subsite\fR \fIname-or-id\fR]
 Export a site's database. Defaults to
-\fIslug\fR-\fItimestamp\fR.sql.gz in the current directory.
+\fIslug\fR-\fItimestamp\fR.sql.gz in the current directory. With
+\fB--subsite\fR, only that subsite's tables are exported from a multisite
+network, and the dump loads back with \fBddev import-db --no-drop\fR.
 .TP
 .B site media-proxy set \fIslug\fR \fIurl\fR
 .TQ
@@ -139,12 +148,34 @@ under \fI~/.wpdev/snapshots/\fR. \fIname\fR defaults to a timestamp if
 omitted on create. \fBrestore\fR prompts for confirmation, since it
 overwrites the current database and uploads.
 .TP
+.B site convert \fIslug\fR [\fB--type\fR \fIsubdomain\fR|\fIsubdirectory\fR] [\fB-y\fR]
+Turn a running single site into a multisite network. The default type is
+\fBsubdomain\fR. A snapshot is taken first, and the command prints how to
+restore it if the conversion fails. Prompts for confirmation unless
+\fB-y\fR is given. A network can't be turned back into a single site.
+.TP
+.B site subsite add \fIslug\fR \fIname\fR [\fB--title\fR \fItext\fR]
+.TQ
+.B site subsite list \fIslug\fR
+.TQ
+.B site subsite remove \fIslug\fR \fIname-or-id\fR [\fB--force\fR]
+Manage the sites inside a multisite network. A subsite's name is its
+subdomain, or its path on a subdirectory network, and its ID works too.
+\fBremove\fR deletes the subsite's content and asks first unless
+\fB--force\fR is given. The main site can't be removed this way.
+.TP
 .B site repair \fIslug\fR
 Re-write wpdev's generated mu-plugins for a site if they're missing:
 the magic-login plugin always, and the media-proxy plugin too if one is
 configured. These files are gitignored by design (they're local dev
 tooling, not site source), so a fresh clone/checkout of a
 version-controlled \fIwp-content\fR won't have them until this runs.
+.SH MULTISITE
+A network's sites are managed with \fBsite subsite\fR.
+\fBsite clone\fR, \fBsite db import\fR and \fBsite snapshot restore\fR move the
+network to the local address, and \fBsite start\fR and \fBsite repair\fR do the
+same when ddev's ports have changed. Domains outside the network's main
+domain are left alone and reported.
 .SH SERVICE COMMANDS
 .TP
 .B service add \fIslug\fR [\fB--service\fR \fBredis\fR|\fBelasticsearch\fR]

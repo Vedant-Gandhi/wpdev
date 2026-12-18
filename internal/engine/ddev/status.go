@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 )
 
 func (Env) Status(dir string) (SiteStatus, error) {
@@ -19,6 +20,7 @@ func (Env) Status(dir string) (SiteStatus, error) {
 		return SiteStatus{}, err
 	}
 	status.XDebugEnabled = configXDebug(dir)
+	status.AdditionalHostnames = configList(dir, "additional_hostnames")
 	return status, nil
 }
 
@@ -27,11 +29,8 @@ var xdebugSetting = regexp.MustCompile(`(?m)^xdebug_enabled:[ \t]*(true|false)\b
 // ddev's describe output leaves XDebug out, so we read it from the config files,
 // where the later overrides win.
 func configXDebug(dir string) bool {
-	overrides, _ := filepath.Glob(filepath.Join(dir, ".ddev", "config.*.y*ml"))
-	sort.Strings(overrides)
-
 	enabled := false
-	for _, path := range append([]string{filepath.Join(dir, ".ddev", "config.yaml")}, overrides...) {
+	for _, path := range configFiles(dir) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
@@ -112,4 +111,63 @@ func parseStatus(data []byte) (SiteStatus, error) {
 	}
 
 	return status, nil
+}
+
+// configFiles lists the project's config files in the order ddev applies them.
+func configFiles(dir string) []string {
+	overrides, _ := filepath.Glob(filepath.Join(dir, ".ddev", "config.*.y*ml"))
+	sort.Strings(overrides)
+	return append([]string{filepath.Join(dir, ".ddev", "config.yaml")}, overrides...)
+}
+
+var yamlListItem = regexp.MustCompile(`^\s+-\s*(.*?)\s*$`)
+
+// configList reads a list setting such as additional_hostnames. A later file
+// replaces the whole list from an earlier one, as ddev does.
+func configList(dir, key string) []string {
+	var list []string
+	for _, path := range configFiles(dir) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if found, ok := parseYAMLList(string(data), key); ok {
+			list = found
+		}
+	}
+	return list
+}
+
+func parseYAMLList(text, key string) ([]string, bool) {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		rest, ok := strings.CutPrefix(line, key+":")
+		if !ok {
+			continue
+		}
+		rest = strings.TrimSpace(rest)
+		if inline, ok := strings.CutPrefix(rest, "["); ok {
+			var list []string
+			for _, item := range strings.Split(strings.TrimSuffix(inline, "]"), ",") {
+				if item = unquote(item); item != "" {
+					list = append(list, item)
+				}
+			}
+			return list, true
+		}
+		var list []string
+		for _, next := range lines[i+1:] {
+			m := yamlListItem.FindStringSubmatch(next)
+			if m == nil {
+				break
+			}
+			list = append(list, unquote(m[1]))
+		}
+		return list, true
+	}
+	return nil, false
+}
+
+func unquote(s string) string {
+	return strings.Trim(strings.TrimSpace(s), `'"`)
 }

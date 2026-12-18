@@ -51,7 +51,7 @@ Run `wpdev help` to see everything. If you run a command such as `wpdev site` wi
 
 ```
 wpdev site create <slug> [flags]
-wpdev site list [--json]
+wpdev site list [--json] [--slug <slug>]
 wpdev site start <slug>
 wpdev site stop <slug>
 wpdev site delete <slug> [--force]
@@ -60,11 +60,15 @@ wpdev site exec <slug> -- <command>
 wpdev site wp <slug> -- <wp-cli args>
 wpdev site login <slug> [--user <username>]
 wpdev site db import <slug> <path-or-url> [--search-replace old,new]
-wpdev site db export <slug> [output-path]
+wpdev site db export <slug> [output-path] [--subsite <name-or-id>]
 wpdev site media-proxy set <slug> <url>
 wpdev site media-proxy show <slug>
 wpdev site media-proxy remove <slug>
 wpdev site clone <slug> <new-slug>
+wpdev site convert <slug> [--type <subdomain|subdirectory>]
+wpdev site subsite add <slug> <name> [--title <text>]
+wpdev site subsite list <slug>
+wpdev site subsite remove <slug> <name-or-id>
 wpdev site update <slug> [--php <v>] [--wp <v>]
 wpdev site snapshot create <slug> [name]
 wpdev site snapshot list <slug>
@@ -72,6 +76,8 @@ wpdev site snapshot restore <slug> <name>
 wpdev site snapshot delete <slug> <name>
 wpdev site repair <slug>
 ```
+
+Anything that runs wp-cli, including `site wp`, has PHP's deprecation notices, Xdebug and `WP_DEBUG` switched off for that call. wp-cli's own libraries trigger a wall of them on PHP 8.4 and later, and they bury what you asked for. Real warnings and errors still show.
 
 #### Creating a site
 
@@ -85,6 +91,8 @@ wpdev site repair <slug>
 --webserver <nginx-fpm|apache-fpm>
 --admin-user / --admin-email / --admin-password
 --media-proxy <url>
+--multisite / --no-multisite           (default: no)
+--multisite-type <subdomain|subdirectory>
 --elasticsearch / --no-elasticsearch   (default: no)
 --redis / --no-redis                   (default: no)
 --phpmyadmin / --no-phpmyadmin         (default: yes)
@@ -92,7 +100,26 @@ wpdev site repair <slug>
 -y / --yes
 ```
 
-Once the site is ready, you'll see its URL, the admin login, and the addresses of any extras you turned on. `site list` shows the same details for all your sites, and `--json` is there for scripting.
+Once the site is ready, you'll see its URL, the admin login, and the addresses of any extras you turned on. `site list` shows the same details for all your sites, `--slug` narrows it to one, and `--json` is there for scripting.
+
+#### Multisite
+
+Add `--multisite` to get a network instead of a single site. It uses subdomains unless you ask for `--multisite-type subdirectory`.
+
+```
+wpdev site create mynetwork --multisite
+wpdev site subsite add mynetwork shop
+```
+
+The new site is then at `shop.mynetwork.ddev.site`, or at `mynetwork.ddev.site/shop` on a subdirectory network. `subsite list` shows what's in the network, `subsite remove` deletes one (by name or ID), and `site list` shows every site too. Logging in once covers all of them.
+
+Already have a single site? `wpdev site convert myblog` turns it into a network, using subdomains unless you pass `--type subdirectory`. It takes a snapshot first, and tells you how to restore it if something goes wrong. There's no way back to a single site afterwards.
+
+To export just one subsite, use `wpdev site db export mynetwork --subsite shop`. To load a dump like that back in without wiping the rest of the network, run `ddev import-db --no-drop --file=<dump>` from the site's folder.
+
+`clone`, `db import` and `snapshot restore` move the network to the local address for you, so you can import a production network without a search-replace of your own. Domains that don't sit under the network's main domain are left as they are, and wpdev tells you which ones.
+
+If ddev ends up on different ports, `site start` updates the network to match, and `site repair` does the same if you started it some other way. ddev rewrites `wp-config.php` when it restarts, which would wipe a network's settings, so wpdev removes the marker that allows it. That includes networks you set up by hand, the next time you run `site start` or `site repair`.
 
 #### Logging in
 

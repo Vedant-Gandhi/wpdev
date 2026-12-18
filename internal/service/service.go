@@ -107,6 +107,9 @@ func toggle(args []string, adding bool, env Environment) error {
 			output.Warn("could not save site metadata: %v", err)
 		}
 	}
+	if _, err := project.KeepNetworkConfig(dir); err != nil {
+		output.Warn("could not protect wp-config.php from ddev: %v", err)
+	}
 	if err := env.Restart(dir); err != nil {
 		return err
 	}

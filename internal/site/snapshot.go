@@ -229,6 +229,11 @@ func snapshotRestore(args []string, env Environment) error {
 		}
 	}
 
+	// The snapshot may be from a time when ddev used other ports.
+	if err := alignNetwork(env, dir); err != nil {
+		output.Warn("could not update the network's address: %v", err)
+	}
+
 	output.Success("%q restored from snapshot %q", slug, name)
 	return nil
 }

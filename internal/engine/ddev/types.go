@@ -16,6 +16,8 @@ type ConfigureOptions struct {
 	WebserverType string
 	Database      string
 	XDebugEnabled bool
+
+	AdditionalHostnames []string
 }
 
 type ServiceStatus struct {
@@ -43,8 +45,10 @@ type SiteStatus struct {
 	Webserver     string
 	XDebugEnabled bool
 	PrimaryURL    string
-	MailpitURL    string
-	Services      map[string]ServiceStatus
+	// AdditionalHostnames are the extra names the project answers to, as ddev is configured.
+	AdditionalHostnames []string
+	MailpitURL          string
+	Services            map[string]ServiceStatus
 }
 
 func New(c cache.Cache) Env {

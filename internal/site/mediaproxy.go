@@ -12,7 +12,7 @@ import (
 	"wpdev/internal/validate"
 )
 
-//go:embed templates/wpdev-media-proxy.php templates/wpdev-magic-login.php
+//go:embed templates/*
 var templatesFS embed.FS
 
 const mediaProxyFileName = "wpdev-media-proxy.php"

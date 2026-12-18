@@ -6,6 +6,7 @@ import (
 
 	"wpdev/internal/engine/ddev"
 	"wpdev/internal/output"
+	"wpdev/internal/project"
 	"wpdev/internal/validate"
 )
 
@@ -101,6 +102,7 @@ func update(args []string, env Environment, v Versions) error {
 			}); err != nil {
 				return err
 			}
+			shieldNetworkConfig(dir)
 			if err := env.Restart(dir); err != nil {
 				return err
 			}
@@ -112,7 +114,11 @@ func update(args []string, env Environment, v Versions) error {
 		if err := env.WP(dir, []string{"core", "update", "--version=" + wp, "--force"}); err != nil {
 			return err
 		}
-		if err := env.WP(dir, []string{"core", "update-db"}); err != nil {
+		updateDB := []string{"core", "update-db"}
+		if _, ok := project.ReadNetwork(dir); ok {
+			updateDB = append(updateDB, "--network")
+		}
+		if err := env.WP(dir, updateDB); err != nil {
 			return err
 		}
 	}

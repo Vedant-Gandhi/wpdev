@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -56,6 +57,7 @@ func runChecks(dir string, env Environment) error {
 		return nil
 	}
 	output.Success("site running")
+	checkNetwork(dir, status.PrimaryURL)
 
 	checkReachability(status.PrimaryURL)
 	checkService(status, "db", "database")
@@ -64,6 +66,22 @@ func runChecks(dir string, env Environment) error {
 	checkMailpit(status.MailpitURL)
 
 	return nil
+}
+
+func checkNetwork(dir, siteURL string) {
+	network, ok := project.ReadNetwork(dir)
+	if !ok {
+		return
+	}
+	u, err := url.Parse(siteURL)
+	if err == nil && u.Host != network.Domain {
+		output.Warn("%s network is set up for %s but ddev serves %s — run 'wpdev site repair'", network.Type, network.Domain, u.Host)
+		return
+	}
+	output.Success("%s network at %s", network.Type, network.Domain)
+	if project.ConfigAtRisk(dir) {
+		output.Warn("ddev will overwrite this network's wp-config.php on its next restart — run 'wpdev site repair'")
+	}
 }
 
 func checkReachability(siteURL string) {
