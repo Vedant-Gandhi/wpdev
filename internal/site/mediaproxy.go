@@ -46,7 +46,6 @@ func printMediaProxyRemoveUsage() {
 	output.Usage("Usage: wpdev site media-proxy remove <slug>")
 }
 
-// mediaProxyCmd dispatches `wpdev site media-proxy <set|show|remove>`.
 func mediaProxyCmd(args []string) error {
 	if len(args) == 0 {
 		printMediaProxyUsage()
@@ -159,19 +158,10 @@ func validateMediaProxyURL(raw string) error {
 	return nil
 }
 
-// phpSingleQuoted escapes s for use inside a single-quoted PHP string.
 func phpSingleQuoted(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s)
 }
 
-// writeMediaProxyPlugin drops a small mu-plugin into the site that
-// 302-redirects any request under /wp-content/uploads/ that 404s locally
-// to the same path on the remote (typically production) domain — nothing
-// is fetched, streamed, or written to disk by this site. A real local
-// upload is never touched by this — it already exists on disk, so the
-// file_exists() check short-circuits before any redirect happens. Works
-// identically under nginx-fpm and apache-fpm since it's pure PHP, no
-// webserver config needed.
 func writeMediaProxyPlugin(dir, proxyURL string) error {
 	muDir := filepath.Join(dir, "wp-content", "mu-plugins")
 	if err := os.MkdirAll(muDir, 0o755); err != nil {

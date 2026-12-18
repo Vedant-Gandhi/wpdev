@@ -18,16 +18,13 @@ type ConfigureOptions struct {
 	XDebugEnabled bool
 }
 
-// ServiceStatus describes one of a project's containers, as ddev reports it.
 type ServiceStatus struct {
 	Status       string
-	Host         string // hostname other containers can reach it on
-	ExposedPorts string // comma-separated container ports
-	URL          string // browser address, empty if it has none
+	Host         string
+	ExposedPorts string
+	URL          string
 }
 
-// Address is where the service can be reached: its browser URL if it has
-// one, otherwise host:port inside the project's network.
 func (s ServiceStatus) Address() string {
 	if s.URL != "" {
 		return s.URL

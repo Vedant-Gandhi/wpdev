@@ -70,7 +70,7 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	}
 	write(t, filepath.Join(uploads, "a.txt"), "changed")
 	write(t, filepath.Join(uploads, "new.txt"), "added later")
-	// The fake doesn't write a dump, so put one where restore expects it.
+	// The fake doesn't write a dump, so we put one where restore expects it.
 	snap, err := snapshotDir("blog", "s1")
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +222,6 @@ func TestCreateUsesReportedURLAndNewestBuildablePHP(t *testing.T) {
 	if !env.called("wp core install --url=https://blog.ddev.site:33001") {
 		t.Errorf("calls = %q", env.calls)
 	}
-	// Writing wp-config.php would drop ddev's live URL settings.
 	if env.called("wp config create") {
 		t.Error("wp-config.php must be left to ddev")
 	}

@@ -15,26 +15,21 @@ import (
 	"wpdev/internal/validate"
 )
 
-// confirm asks before destructive steps; tests replace it.
+// A variable so that tests can answer the prompt.
 var confirm = prompt.Confirm
 
-// snapshotMeta is the small metadata file stored alongside each
-// snapshot's db.sql.gz/uploads.tar.gz.
 type snapshotMeta struct {
 	Name      string    `json:"name"`
 	Slug      string    `json:"slug"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// snapshotsRoot is where slug's snapshots live. It isn't created here, so
-// that listing or deleting never leaves empty directories behind.
 func snapshotsRoot(slug string) string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".wpdev", "snapshots", slug)
 }
 
-// snapshotDir is the only way to turn a user-supplied name into a path, so
-// every command that reads, writes or deletes a snapshot validates it.
+// Every path built from a snapshot name goes through here, so a name like ".." can't escape.
 func snapshotDir(slug, name string) (string, error) {
 	if err := validateSnapshotName(name); err != nil {
 		return "", err
@@ -204,8 +199,7 @@ func snapshotRestore(args []string, env Environment) error {
 		return nil
 	}
 
-	// Unpack the uploads before touching anything, so a damaged archive
-	// aborts the restore while the site is still intact.
+	// Unpack first, so that a damaged archive stops the restore before anything changes.
 	wpContent := filepath.Join(dir, "wp-content")
 	staged := ""
 	uploadsArchive := filepath.Join(snapDir, "uploads.tar.gz")
@@ -239,8 +233,6 @@ func snapshotRestore(args []string, env Environment) error {
 	return nil
 }
 
-// replaceDir moves src over dst, keeping dst's old contents until the move
-// has succeeded.
 func replaceDir(src, dst string) error {
 	old := src + ".old"
 	if err := os.Rename(dst, old); err != nil && !os.IsNotExist(err) {
@@ -280,9 +272,6 @@ func snapshotDelete(args []string) error {
 	return nil
 }
 
-// validateSnapshotName requires a name to be a single path component, so it
-// can never point outside the site's own snapshot directory, or at that
-// directory itself.
 func validateSnapshotName(name string) error {
 	if name == "" || name == "." || name == ".." || name != filepath.Base(name) || strings.ContainsAny(name, "/\\\x00") {
 		return fmt.Errorf("invalid snapshot name %q", name)
@@ -290,7 +279,6 @@ func validateSnapshotName(name string) error {
 	return nil
 }
 
-// tarCreate archives `subdir` (relative to baseDir) into destFile.
 func tarCreate(destFile, baseDir, subdir string) error {
 	cmd := exec.Command("tar", "-czf", destFile, "-C", baseDir, subdir)
 	cmd.Stdout = os.Stdout
@@ -298,7 +286,6 @@ func tarCreate(destFile, baseDir, subdir string) error {
 	return cmd.Run()
 }
 
-// tarExtract extracts srcFile into destDir (which must already exist).
 func tarExtract(srcFile, destDir string) error {
 	cmd := exec.Command("tar", "-xzf", srcFile, "-C", destDir)
 	cmd.Stdout = os.Stdout

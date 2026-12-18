@@ -12,7 +12,6 @@ import (
 	"wpdev/internal/validate"
 )
 
-// siteJSON is site list --json's per-site shape.
 type siteJSON struct {
 	Slug          string `json:"slug"`
 	Status        string `json:"status"`
@@ -105,7 +104,6 @@ func list(args []string, env Environment) error {
 			rec.AdminUser = m.AdminUser
 			rec.AdminEmail = m.AdminEmail
 			rec.MediaProxy = m.MediaProxy
-			// A stopped site can't be asked for a login link.
 			if ddevStatus.Status == "running" && rec.URL != "" {
 				if url, err := generateLoginURL(rec.URL, dir, m.AdminUser, env); err == nil {
 					rec.LoginURL = url

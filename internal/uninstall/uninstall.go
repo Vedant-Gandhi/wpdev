@@ -32,8 +32,6 @@ func printUninstallUsage() {
 	)
 }
 
-// Run handles `wpdev uninstall [--purge]`. env is supplied by the caller
-// (main), which owns constructing the concrete implementation.
 func Run(args []string, env Environment) error {
 	purge := false
 	for _, a := range args {
@@ -61,8 +59,6 @@ func Run(args []string, env Environment) error {
 	sitesDir := project.Root()
 	wpdevDir := filepath.Join(home, ".wpdev")
 
-	// Ask, and check that the sites can be deleted properly, before
-	// removing anything.
 	if purge {
 		if err := env.Ready(); err != nil {
 			return fmt.Errorf("can't purge sites, nothing was removed: %w", err)
@@ -98,10 +94,7 @@ func Run(args []string, env Environment) error {
 	return nil
 }
 
-// purgeSites deletes every ddev project directly under sitesDir, then
-// sitesDir itself if that emptied it. Anything else in there is left alone,
-// since $WPDEV_SITES_ROOT may point at a directory holding other things. It
-// reports whether every site was deleted.
+// Only real sites are deleted, since $WPDEV_SITES_ROOT might point at a folder holding other things.
 func purgeSites(sitesDir string, env Environment) bool {
 	entries, err := os.ReadDir(sitesDir)
 	if os.IsNotExist(err) {
@@ -159,18 +152,13 @@ func removeManPage() {
 		output.Warn("could not remove %s: %v", manDest, err)
 		return
 	}
-	// Best-effort, same as uninstall.sh's `|| true` chain — refreshing the
-	// man-page index isn't worth failing the uninstall over.
+	// Refreshing the man page index is a nice-to-have, so a failure here is ignored.
 	if err := sudoRun(false, "mandb"); err != nil {
 		_ = sudoRun(false, "/usr/libexec/makewhatis", "/usr/local/share/man")
 	}
 	output.Success("removed %s", manDest)
 }
 
-// sudoRun shells out to `sudo <args...>`. When interactive is true,
-// stdin/stdout/stderr are wired to the terminal so a sudo password prompt
-// (and any output) is visible; when false, output is discarded, matching
-// uninstall.sh's `&>/dev/null` on the mandb/makewhatis best-effort calls.
 func sudoRun(interactive bool, args ...string) error {
 	cmd := exec.Command("sudo", args...)
 	if interactive {

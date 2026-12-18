@@ -1,5 +1,3 @@
-// Package site implements `wpdev site <subcommand>` — creating, listing,
-// and managing individual WordPress/DDEV projects.
 package site
 
 import (
@@ -33,7 +31,6 @@ type Environment interface {
 	Ready() error
 }
 
-// Versions is what this package needs from wherever version data comes from.
 type Versions interface {
 	BuildablePHP(env versions.Environment) ([]string, error)
 	PHPChoices(buildable []string) []string
@@ -42,7 +39,6 @@ type Versions interface {
 	Webserver() []string
 }
 
-// meta is what we persist per-site so `site list` can show credentials again later.
 type meta = project.Meta
 
 var (
@@ -52,9 +48,6 @@ var (
 	requireProject = project.Require
 )
 
-// Run dispatches `wpdev site <subcommand>`. env is supplied by the
-// caller (main), which owns constructing the concrete implementation —
-// this package only ever touches it through the Environment interface.
 func Run(args []string, env Environment, v Versions) error {
 	if len(args) == 0 {
 		printSiteUsage()
@@ -124,13 +117,6 @@ func printSiteUsage() {
 	)
 }
 
-// printSiteInfo prints the site URL, mailpit/phpMyAdmin URLs, and admin
-// credentials right after creation, and is reused by `site list` per-site.
-// printSiteInfo fetches status itself before printing — used by
-// create(), which doesn't have one lying around already. Callers that
-// already fetched a status (list()'s text path) should call
-// printSiteInfoWithStatus directly instead, to avoid a second
-// env.Status() round-trip for the same site.
 func printSiteInfo(dir string, m meta, env Environment) {
 	status, statusErr := env.Status(dir)
 	printSiteInfoWithStatus(dir, m, env, status, statusErr)
@@ -141,8 +127,7 @@ func printSiteInfoWithStatus(dir string, m meta, env Environment, status ddev.Si
 	output.Success("site %q ready", m.Slug)
 	fmt.Printf("  Directory:   %s\n", dir)
 
-	// Addresses come from ddev, since its ports depend on what else is
-	// running on this machine.
+	// Ports depend on what else is running, so addresses always come from ddev.
 	url := ""
 	if statusErr == nil {
 		url = status.PrimaryURL
@@ -156,7 +141,6 @@ func printSiteInfoWithStatus(dir string, m meta, env Environment, status ddev.Si
 	fmt.Printf("  Login:       %s / %s\n", m.AdminUser, m.AdminPassword)
 	fmt.Printf("  Email:       %s\n", m.AdminEmail)
 
-	// A stopped site has no login link; that's expected, not worth a warning.
 	if url != "" && status.Status == "running" {
 		if loginURL, err := generateLoginURL(url, dir, m.AdminUser, env); err == nil {
 			fmt.Printf("  Login URL:   %s\n", loginURL)
@@ -196,7 +180,6 @@ func adminURL(siteURL string) string {
 	return strings.TrimRight(siteURL, "/") + "/wp-admin"
 }
 
-// hasExplicitPort reports whether ddev had to use a non-default port.
 func hasExplicitPort(siteURL string) bool {
 	u, err := url.Parse(siteURL)
 	return err == nil && u.Port() != ""

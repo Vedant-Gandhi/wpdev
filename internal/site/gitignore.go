@@ -7,10 +7,8 @@ import (
 	"strings"
 )
 
-// Ignore entry
 const wpdevGitignoreEntry = "wp-content/mu-plugins/wpdev-*.php"
 
-// ensureMuPluginsGitignored appends an entry to dir/.gitignore covering wpdev's generated mu-plugins, if it's not already there.
 func ensureMuPluginsGitignored(dir string) error {
 	path := filepath.Join(dir, ".gitignore")
 

@@ -11,10 +11,9 @@ import (
 	"wpdev/internal/versions"
 )
 
-// fakeEnv stands in for ddev, recording what it was asked to do.
 type fakeEnv struct {
 	calls    []string
-	status   map[string]ddev.SiteStatus // by directory base name
+	status   map[string]ddev.SiteStatus
 	wpOutput string
 	failOn   string // a call with this prefix returns an error
 	projects map[string]string
@@ -85,7 +84,6 @@ func (fakeVersions) BuildablePHP(versions.Environment) ([]string, error) {
 }
 func (fakeVersions) WordPress() ([]string, error) { return []string{"7.2"}, nil }
 
-// sandbox points HOME and the sites root at temporary directories.
 func sandbox(t *testing.T) (home, sites string) {
 	t.Helper()
 	home, sites = t.TempDir(), t.TempDir()

@@ -9,7 +9,6 @@ import (
 	"sort"
 )
 
-// Status queries dir's live status/config from ddev.
 func (Env) Status(dir string) (SiteStatus, error) {
 	out, err := output(dir, "describe", "-j")
 	if err != nil {
@@ -19,15 +18,14 @@ func (Env) Status(dir string) (SiteStatus, error) {
 	if err != nil {
 		return SiteStatus{}, err
 	}
-	// `describe` doesn't report this one.
 	status.XDebugEnabled = configXDebug(dir)
 	return status, nil
 }
 
 var xdebugSetting = regexp.MustCompile(`(?m)^xdebug_enabled:[ \t]*(true|false)\b`)
 
-// configXDebug reads xdebug_enabled from the project's config files, where
-// config.*.yaml overrides config.yaml in name order, as ddev merges them.
+// ddev's describe output leaves XDebug out, so we read it from the config files,
+// where the later overrides win.
 func configXDebug(dir string) bool {
 	overrides, _ := filepath.Glob(filepath.Join(dir, ".ddev", "config.*.y*ml"))
 	sort.Strings(overrides)
@@ -45,7 +43,6 @@ func configXDebug(dir string) bool {
 	return enabled
 }
 
-// parseStatus reads the output of `ddev describe -j`.
 func parseStatus(data []byte) (SiteStatus, error) {
 	var parsed struct {
 		Raw struct {

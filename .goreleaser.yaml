@@ -29,7 +29,7 @@ archives:
 checksum:
   name_template: "checksums.txt"
 
-# install.sh verifies each downloaded archive against this file
+# install.sh checks its downloads against this file.
 release:
   github:
     owner: Vedant-Gandhi

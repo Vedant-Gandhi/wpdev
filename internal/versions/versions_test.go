@@ -16,7 +16,6 @@ type engine []string
 
 func (e engine) SupportedPHPVersions() ([]string, error) { return e, nil }
 
-// A release the engine can't build yet must not take up a place in the list.
 func TestPHPChoicesAreNarrowedAfterFiltering(t *testing.T) {
 	v := NewVersions(memCache{"php-releases": {"8.6", "8.5", "8.4", "8.3", "8.2", "7.4", "7.3", "7.2"}})
 	buildable, err := v.BuildablePHP(engine{"7.2", "7.3", "7.4", "8.2", "8.3", "8.4", "8.5"})

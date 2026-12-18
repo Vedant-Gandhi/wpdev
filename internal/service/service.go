@@ -9,11 +9,6 @@ import (
 	"wpdev/internal/validate"
 )
 
-// Environment is the narrow slice of dev-tooling operations this package
-// actually needs — declared here, by the caller, per Go convention.
-// service only ever adds/removes add-ons and restarts, so that's all it
-// asks for, even though the concrete implementation (ddev.Env) can
-// do much more.
 type Environment interface {
 	AddOn(dir, name string) error
 	RemoveAddOn(dir, name string) error
@@ -32,8 +27,6 @@ func printServiceUsage() {
 	)
 }
 
-// Run dispatches `wpdev service <subcommand>`. env is supplied by the
-// caller (main), which owns constructing the concrete implementation.
 func Run(args []string, env Environment) error {
 	if len(args) == 0 {
 		printServiceUsage()

@@ -21,12 +21,6 @@ func printCompletionUsage() {
 	)
 }
 
-// Run handles `wpdev completion <bash|zsh>`, printing the requested
-// shell's completion script to stdout so it can be sourced or installed,
-// e.g.:
-//
-//	source <(wpdev completion bash)
-//	source <(wpdev completion zsh)
 func Run(args []string) error {
 	if len(args) == 0 {
 		printCompletionUsage()

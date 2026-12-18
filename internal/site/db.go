@@ -48,7 +48,6 @@ func printDbExportUsage() {
 	)
 }
 
-// dbCmd dispatches `wpdev site db <import|export>`.
 func dbCmd(args []string, env Environment) error {
 	if len(args) == 0 {
 		printDbUsage()
@@ -67,7 +66,6 @@ func dbCmd(args []string, env Environment) error {
 	}
 }
 
-// dbImport imports a database dump into a site. The source can be a local file path or an http(s) URL
 func dbImport(args []string, env Environment) error {
 	var slug, source, searchReplace string
 	i := 0
@@ -128,7 +126,7 @@ func dbImport(args []string, env Environment) error {
 		}
 		defer os.Remove(localPath)
 	} else {
-		// ddev runs inside the site directory, so it needs the full path.
+		// ddev runs from the site folder, so relative paths need resolving first.
 		localPath, err = filepath.Abs(source)
 		if err != nil {
 			return err
@@ -154,13 +152,11 @@ func dbImport(args []string, env Environment) error {
 	return nil
 }
 
-// searchReplaceArgs builds the wp-cli call. There is deliberately no "--"
-// separator: wp-cli would take it as the text to search for.
+// Don't add a "--" separator here, because wp-cli would treat it as the text to search for.
 func searchReplaceArgs(from, to string) []string {
 	return []string{"search-replace", from, to, "--all-tables", "--precise"}
 }
 
-// checkSearchReplaceValues rejects values wp-cli would read as flags.
 func checkSearchReplaceValues(values ...string) error {
 	for _, v := range values {
 		if strings.HasPrefix(v, "--") {
@@ -170,8 +166,6 @@ func checkSearchReplaceValues(values ...string) error {
 	return nil
 }
 
-// dumpExtension picks the file extension for a downloaded dump, which ddev
-// uses to decide how to unpack it. Query strings are ignored.
 func dumpExtension(rawURL string) string {
 	p := rawURL
 	if u, err := url.Parse(rawURL); err == nil {
@@ -189,7 +183,6 @@ func dumpExtension(rawURL string) string {
 	return ".sql"
 }
 
-// downloadToTemp fetches a URL to a temp file, preserving the source's extension (.sql, .sql.gz, .tar.gz, ...).
 func downloadToTemp(url string) (string, error) {
 	client := &http.Client{Timeout: 5 * time.Minute}
 	resp, err := client.Get(url)
@@ -214,7 +207,6 @@ func downloadToTemp(url string) (string, error) {
 	return f.Name(), nil
 }
 
-// dbExport exports a site's database to a local file. Defaults to  <slug>-<timestamp>.sql.gz in the current directory if no path is given.
 func dbExport(args []string, env Environment) error {
 	if len(args) < 1 {
 		printDbExportUsage()
@@ -235,7 +227,6 @@ func dbExport(args []string, env Environment) error {
 	} else {
 		outPath = fmt.Sprintf("%s-%s.sql.gz", slug, time.Now().Format("20060102-150405"))
 	}
-	// Relative to where the user is, not to the site directory ddev runs in.
 	outPath, err = filepath.Abs(outPath)
 	if err != nil {
 		return err

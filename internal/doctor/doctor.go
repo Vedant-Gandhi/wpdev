@@ -14,10 +14,6 @@ import (
 	"wpdev/internal/validate"
 )
 
-// Environment is the narrow slice of dev-tooling operations this package
-// actually needs — declared here, by the caller, per Go convention.
-// doctor only ever reads status, so that's all it asks for, even though
-// the concrete implementation (ddev.Env) can do much more.
 type Environment interface {
 	Status(dir string) (ddev.SiteStatus, error)
 }
@@ -32,7 +28,6 @@ func printDoctorUsage() {
 	)
 }
 
-// Run handles the `wpdev doctor <slug>` command.
 func Run(args []string, env Environment) error {
 	if len(args) == 0 {
 		printDoctorUsage()
@@ -81,8 +76,6 @@ func checkReachability(siteURL string) {
 	trusted := err == nil
 	var certErr *tls.CertificateVerificationError
 	if errors.As(err, &certErr) {
-		// Try again without verification, to tell "cert not trusted"
-		// apart from "site actually down".
 		resp, err = siteClient(true).Get(siteURL)
 	}
 	if err != nil {
@@ -110,8 +103,6 @@ func checkReachability(siteURL string) {
 	}
 }
 
-// siteClient follows redirects only while they stay on the same host and
-// port. Following one elsewhere would report on a different server.
 func siteClient(insecure bool) *http.Client {
 	client := &http.Client{
 		Timeout: 15 * time.Second,

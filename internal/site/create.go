@@ -127,18 +127,6 @@ func create(args []string, env Environment, v Versions) (err error) {
 	dbOpts := v.DB()
 	webOpts := v.Webserver()
 
-	// Prompt order:
-	// 1. Site title
-	// 2. PHP version
-	// 3. WordPress version
-	// 4. Database
-	// 5. Webserver
-	// 6. Elasticsearch (default no)
-	// 7. Redis (default no)
-	// 8. phpMyAdmin (default yes)
-	// 9. XDebug (default yes)
-	// 10. Media proxy URL (default skip)
-
 	if title == "" {
 		if yes {
 			title = slug
@@ -150,8 +138,7 @@ func create(args []string, env Environment, v Versions) (err error) {
 		}
 	}
 
-	// An explicit --php may be any buildable version; the picker offers a
-	// shorter list.
+	// --php takes any version that can be built, while the picker only offers a short list.
 	if php != "" {
 		if err := validate.InList(php, buildablePHP); err != nil {
 			return err
@@ -231,9 +218,7 @@ func create(args []string, env Environment, v Versions) (err error) {
 	if err := env.WP(dir, []string{"core", "download", "--version=" + wp, "--force"}); err != nil {
 		return err
 	}
-	// wp-config.php is left to ddev, which writes it on start and takes the
-	// site URL from the ports it actually got. The URL passed here is only
-	// what gets stored in the database.
+	// We leave wp-config.php to ddev, so WordPress follows whichever port it actually got.
 	status, err := env.Status(dir)
 	if err != nil {
 		return err
@@ -250,7 +235,7 @@ func create(args []string, env Environment, v Versions) (err error) {
 	}); err != nil {
 		return err
 	}
-	installed = true // from here on failures are warnings, the site works
+	installed = true // the site works now, so keep it even if something below fails on failures are warnings, the site works
 
 	if usePHPMyAdmin {
 		fmt.Println("Adding phpMyAdmin...")

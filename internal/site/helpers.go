@@ -14,8 +14,6 @@ import (
 
 func boolPtr(b bool) *bool { return &b }
 
-// nextArg returns args[i+1] along with the advanced index, erroring instead
-// of panicking if the flag at args[i] has no following value.
 func nextArg(args []string, i int) (string, int, error) {
 	if i+1 >= len(args) {
 		return "", i, fmt.Errorf("flag %q requires a value", args[i])
@@ -23,8 +21,6 @@ func nextArg(args []string, i int) (string, int, error) {
 	return args[i+1], i + 1, nil
 }
 
-// resolveBool resolves a tri-state --flag/--no-flag pair against an
-// explicit flag value, --yes (uses def), or an interactive prompt.
 func resolveBool(flagVal *bool, label string, yes bool, def bool) bool {
 	if flagVal != nil {
 		return *flagVal
@@ -48,9 +44,7 @@ func resolve(current, label string, opts []string, yes bool, defaultVal string) 
 	return prompt.SelectOne(label, opts)
 }
 
-// requireFreeSlug errors if slug is taken, by a directory here or by a ddev
-// project anywhere else. ddev identifies projects by name, so reusing one
-// would make later commands act on the other project.
+// ddev tracks projects by name, so reusing one would make later commands hit the other project.
 func requireFreeSlug(slug string, env Environment) error {
 	dir := siteDir(slug)
 	if _, err := os.Stat(dir); err == nil {
@@ -66,8 +60,7 @@ func requireFreeSlug(slug string, env Environment) error {
 	return nil
 }
 
-// discardPartialSite removes a site that failed part-way through being made,
-// so it doesn't block a retry. Only call it for a directory this run created.
+// Only call this for a folder the current run created, because it deletes the whole thing.
 func discardPartialSite(dir string, env Environment) {
 	output.Warn("removing the unfinished site at %s", dir)
 	if _, err := os.Stat(filepath.Join(dir, ".ddev", "config.yaml")); err == nil {

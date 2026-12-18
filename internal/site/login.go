@@ -14,9 +14,6 @@ import (
 	"wpdev/internal/validate"
 )
 
-// magicLoginTokenTTLSeconds is how long a generated login link stays
-// valid — matches wp-cli-login-command's own default (15 minutes), the
-// tool this replaces.
 const magicLoginTokenTTLSeconds = 900
 
 func printLoginUsage() {
@@ -33,14 +30,6 @@ func printLoginUsage() {
 	)
 }
 
-// ensureMagicLoginPlugin writes the magic-login mu-plugin if it isn't
-// already there, or is from an older wpdev. It only reads a local file, so
-// it's cheap enough to check every time a login link is generated.
-// This is also what makes login "just work" again after the plugin gets
-// wiped by a fresh git clone of a version-controlled wp-content: the
-// very next login link generation re-creates it automatically, no
-// separate step needed (though 'wpdev site repair' exists too, for
-// restoring it without generating a link).
 func ensureMagicLoginPlugin(dir string) error {
 	path := filepath.Join(dir, "wp-content", "mu-plugins", magicLoginFileName)
 	tmpl, err := templatesFS.ReadFile("templates/" + magicLoginFileName)
@@ -69,8 +58,7 @@ func writeMagicLoginPlugin(dir string) error {
 	return ensureMuPluginsGitignored(dir)
 }
 
-// generateLoginToken returns a 24-byte (48 hex char) random token —
-// must match the mu-plugin's own preg_match('/^[a-f0-9]{48}$/') check.
+// The PHP plugin only accepts 48 hex characters, so keep the two in step.
 func generateLoginToken() (string, error) {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
@@ -79,17 +67,14 @@ func generateLoginToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// Markers the token snippet prints. PHP or wp-cli may print deprecation
-// notices around them, so the output is searched, never parsed as a whole.
+// PHP notices can surround these in wp-cli's output, so we search for them.
 const (
 	loginOK     = "wpdev-login:ok"
 	loginNoUser = "wpdev-login:no-user"
 )
 
-// loginSnippet is PHP that stores a one-time token for user, who may be
-// given as an ID, email or login name, as wp-cli accepts.
 func loginSnippet(user, token string) string {
-	// Base64 keeps the user-supplied name from being read as PHP.
+	// Encoding the name stops it from being run as PHP.
 	encoded := base64.StdEncoding.EncodeToString([]byte(user))
 	return fmt.Sprintf(`$n = base64_decode('%s');
 $u = is_numeric($n) ? get_user_by('id', (int) $n) : (is_email($n) ? get_user_by('email', $n) : get_user_by('login', $n));
@@ -98,12 +83,7 @@ if (set_transient('wpdev_login_%s', ['user_id' => $u->ID], %d)) { echo "\n%s\n";
 		encoded, loginNoUser, token, magicLoginTokenTTLSeconds, loginOK)
 }
 
-// generateLoginURL creates a one-time, passwordless login link for user on
-// the site at dir, served at siteURL, using wpdev's own magic-login
-// mu-plugin (see templates/wpdev-magic-login.php) rather than any wp-cli
-// package — wp-cli/login-command isn't in wp-cli's own package index, so
-// installing it by name 404s, and installing it by Git URL isn't reliable
-// in every environment either. `wp eval` is a core wp-cli command.
+// We use our own mu-plugin because wp-cli's login package often fails to install.
 func generateLoginURL(siteURL, dir, user string, env Environment) (string, error) {
 	if err := ensureMagicLoginPlugin(dir); err != nil {
 		return "", err
@@ -128,8 +108,6 @@ func generateLoginURL(siteURL, dir, user string, env Environment) (string, error
 	return fmt.Sprintf("%s/?wpdev_login_token=%s", strings.TrimRight(siteURL, "/"), token), nil
 }
 
-// login generates a one-time magic login URL (no password needed) using
-// wpdev's own magic-login mu-plugin — see generateLoginURL.
 func login(args []string, env Environment) error {
 	if len(args) < 1 {
 		printLoginUsage()

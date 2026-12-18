@@ -15,9 +15,6 @@ import (
 	"wpdev/internal/preflight"
 )
 
-// SupportedPHPVersions returns the PHP versions the installed ddev accepts,
-// read from ddev's source at that release. Intersect with what exists
-// upstream for a buildable list.
 func (e Env) SupportedPHPVersions() ([]string, error) {
 	if err := preflight.CheckDDEV(); err != nil {
 		return nil, err
@@ -57,7 +54,6 @@ func (e Env) SupportedPHPVersions() ([]string, error) {
 	return versions, nil
 }
 
-// installedRelease is the release tag of the ddev on PATH.
 func installedRelease() (string, error) {
 	out, err := capture(".", "version", "-j")
 	if err != nil {
@@ -68,8 +64,7 @@ func installedRelease() (string, error) {
 
 var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+`)
 
-// parseRelease reads `ddev version -j`. Development builds carry a suffix
-// after the tag (v1.2.3-4-gabc123), which is dropped.
+// Development builds add a suffix like -4-gabc123 that has no source tag, so we drop it.
 func parseRelease(data []byte) (string, error) {
 	var parsed struct {
 		Raw map[string]any `json:"raw"`
@@ -85,8 +80,7 @@ func parseRelease(data []byte) (string, error) {
 	return tag, nil
 }
 
-// extractValidPHPVersions finds ddev's ValidPHPVersions map and resolves
-// its keys (const identifiers) to their string values.
+// ddev lists its PHP versions as a Go map keyed by constants, so we parse the source for them.
 func extractValidPHPVersions(src []byte) ([]string, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "", src, 0)

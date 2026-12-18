@@ -1,8 +1,4 @@
-# wpdev bash completion
-#
-# Install (pick one):
-#   wpdev completion bash | sudo tee /etc/bash_completion.d/wpdev > /dev/null
-#   echo 'source <(wpdev completion bash)' >> ~/.bashrc
+# wpdev bash completion. To load it in your shell, run: source <(wpdev completion bash)
 
 _wpdev_site_slugs() {
 	local dir="${WPDEV_SITES_ROOT:-$HOME/wpdev-sites}"
@@ -18,7 +14,6 @@ _wpdev_snapshot_names() {
 	compgen -W "$(command ls -1 "$dir" 2>/dev/null)" -- "$cur"
 }
 
-# Flags whose *value* has a fixed, completable set of options.
 _wpdev_flag_value_options() {
 	case "$1" in
 		--webserver) echo "nginx-fpm apache-fpm" ;;
@@ -28,9 +23,7 @@ _wpdev_flag_value_options() {
 	esac
 }
 
-# Flags that take a value with no sensible static completion (free text) —
-# listed so we know to stop and offer nothing, rather than falling through
-# to subcommand/flag suggestions.
+# These take free text, so we suggest nothing after them.
 _wpdev_is_freetext_flag() {
 	case "$1" in
 		--title|--admin-user|--admin-email|--admin-password|--media-proxy| \
@@ -61,9 +54,7 @@ _wpdev_completions() {
 	local service_flags="--service"
 	local uninstall_flags="--purge"
 
-	# --- Flag-value completion, checked first regardless of position -------
-	# e.g. `wpdev site create foo --webserver <TAB>` should offer
-	# nginx-fpm/apache-fpm no matter how deep in the command line we are.
+	# Flag values are completed first, wherever the flag appears.
 	local value_opts
 	value_opts="$(_wpdev_flag_value_options "$prev")"
 	if [[ -n "$value_opts" ]]; then
@@ -75,8 +66,6 @@ _wpdev_completions() {
 		return
 	fi
 
-	# --- Flag completion for commands that accept flags anywhere -----------
-	# (not just immediately after the subcommand)
 	if [[ "$cur" == -* ]]; then
 		if [[ "${COMP_WORDS[1]}" == "site" ]]; then
 			case "${COMP_WORDS[2]}" in
@@ -113,8 +102,6 @@ _wpdev_completions() {
 			return
 		fi
 	fi
-
-	# --- Positional subcommand/slug completion ------------------------------
 
 	case "$COMP_CWORD" in
 		1)
@@ -163,8 +150,6 @@ _wpdev_completions() {
 			fi
 			;;
 		5)
-			# `site snapshot restore|delete <slug> <name>` — complete
-			# against that site's actual snapshot names.
 			if [[ "${COMP_WORDS[1]}" == "site" && "${COMP_WORDS[2]}" == "snapshot" ]]; then
 				case "${COMP_WORDS[3]}" in
 					restore|delete)

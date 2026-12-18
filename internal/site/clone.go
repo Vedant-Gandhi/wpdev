@@ -61,7 +61,6 @@ func clone(args []string, env Environment) (err error) {
 	}
 	newDir := siteDir(newSlug)
 
-	// Read everything needed from the source before creating anything.
 	fmt.Printf("Reading %q's current config...\n", srcSlug)
 	src, err := env.Status(srcDir)
 	if err != nil {
@@ -98,8 +97,7 @@ func clone(args []string, env Environment) (err error) {
 	if err := copyDir(srcDir, newDir); err != nil {
 		return fmt.Errorf("failed to copy site files: %w", err)
 	}
-	// The source's own ddev config (project name, container state) doesn't
-	// apply to the clone — it gets a fresh one below via env.Configure.
+	// The clone gets its own ddev config below, so the copied one has to go.
 	if err := os.RemoveAll(filepath.Join(newDir, ".ddev")); err != nil {
 		return fmt.Errorf("could not remove copied .ddev config: %w", err)
 	}
@@ -122,7 +120,7 @@ func clone(args []string, env Environment) (err error) {
 	if err := env.ImportDB(newDir, dbDump.Name()); err != nil {
 		return err
 	}
-	installed = true // from here on failures are warnings, the site works
+	installed = true // the site works now, so keep it even if something below fails on failures are warnings, the site works
 
 	dst, err := env.Status(newDir)
 	if err != nil {
@@ -136,8 +134,6 @@ func clone(args []string, env Environment) (err error) {
 		}
 	}
 
-	// Install whatever the source is actually running, which may differ
-	// from what was chosen when it was created.
 	newMeta := *srcMeta
 	newMeta.Slug = newSlug
 	newMeta.CreatedAt = time.Now()
@@ -168,9 +164,7 @@ func clone(args []string, env Environment) (err error) {
 	return nil
 }
 
-// urlReplacements lists the search-replace pairs that move a database from
-// the site at oldURL to the one at newURL, most specific first so later
-// pairs only catch what earlier ones left.
+// The pairs run from the most specific to the broadest, so each one only catches what's left.
 func urlReplacements(oldURL, newURL string) [][2]string {
 	o, errOld := url.Parse(oldURL)
 	n, errNew := url.Parse(newURL)
@@ -178,16 +172,13 @@ func urlReplacements(oldURL, newURL string) [][2]string {
 		return nil
 	}
 	pairs := [][2]string{{oldURL, newURL}}
-	// Links stored without the port, by sites set up before wpdev used
-	// ddev's reported URL.
+	// Older sites saved their links without a port.
 	if o.Port() != "" {
 		pairs = append(pairs, [2]string{o.Scheme + "://" + o.Hostname(), newURL})
 	}
-	// Anything else naming the old host, such as http:// or // links.
 	return append(pairs, [2]string{"//" + o.Hostname(), "//" + n.Hostname()})
 }
 
-// copyDir copies the contents of src into dst
 func copyDir(src, dst string) error {
 	cmd := exec.Command("cp", "-a", src+"/.", dst)
 	cmd.Stdout = os.Stdout

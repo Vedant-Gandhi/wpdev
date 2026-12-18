@@ -26,8 +26,7 @@ func (Env) Exec(dir string, args []string) error {
 	return run(dir, append([]string{"exec", "--"}, args...)...)
 }
 
-// WP/WPOutput don't prepend "--": ddev forwards these straight to wp-cli,
-// which treats a leading "--" as an invalid subcommand, not a terminator.
+// No "--" before the arguments here, because wp-cli would read it as a subcommand and fail.
 func (Env) WP(dir string, args []string) error {
 	return run(dir, append([]string{"wp"}, args...)...)
 }
@@ -52,8 +51,6 @@ func (Env) RemoveAddOn(dir, name string) error {
 	return run(dir, "add-on", "remove", name)
 }
 
-// ProjectDir returns the directory of the ddev project called name, if ddev
-// knows of one anywhere on this machine.
 func (Env) ProjectDir(name string) (string, bool, error) {
 	out, err := output(".", "list", "-j")
 	if err != nil {

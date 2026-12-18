@@ -92,9 +92,6 @@ func update(args []string, env Environment, v Versions) error {
 			fmt.Printf("Already on PHP %s, nothing to do.\n", php)
 		} else {
 			fmt.Printf("Updating PHP %s -> %s...\n", cfg.PHPVersion, php)
-			// db/webserver/xdebug passed through unchanged — Configure
-			// takes the full set every time, so this only actually
-			// changes what we explicitly override here.
 			if err := env.Configure(dir, ddev.ConfigureOptions{
 				ProjectName:   slug,
 				PHPVersion:    php,
@@ -112,12 +109,9 @@ func update(args []string, env Environment, v Versions) error {
 
 	if wp != "" {
 		fmt.Printf("Updating WordPress to %s...\n", wp)
-		// No "is it already this version" check needed here — wp-cli's
-		// own `core update` is a safe no-op if it already is.
 		if err := env.WP(dir, []string{"core", "update", "--version=" + wp, "--force"}); err != nil {
 			return err
 		}
-		// New code may need a newer database schema than the one in place.
 		if err := env.WP(dir, []string{"core", "update-db"}); err != nil {
 			return err
 		}

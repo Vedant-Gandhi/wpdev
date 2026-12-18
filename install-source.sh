@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-#
-# install-source.sh — builds wpdev from source and installs it onto this
-# machine.
-#
-# For installing a prebuilt release binary instead (no Go/ddev/docker
-# required locally), use install.sh.
+# Builds wpdev from source and installs it.
+# For a prebuilt release, which needs no Go toolchain, use install.sh.
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -23,8 +19,6 @@ require_cmd() {
   command -v "$1" &>/dev/null || die "required command '$1' not found — please install it first"
 }
 
-# --- Arg parsing ---------------------------------------------------------
-
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help)
@@ -42,8 +36,6 @@ if [[ $EUID -eq 0 ]]; then
   die "don't run install-source.sh directly as root — it will use sudo itself where needed"
 fi
 
-# --- Preflight ---------------------------------------------------------
-
 [[ -f "$SCRIPT_DIR/go.mod" ]] || die "go.mod not found in $SCRIPT_DIR — run this from the project root"
 [[ -f "$SCRIPT_DIR/main.go" ]] || die "main.go not found in $SCRIPT_DIR — run this from the project root"
 
@@ -53,15 +45,9 @@ require_cmd docker
 
 echo "Building wpdev from $SCRIPT_DIR ..."
 
-# --- Build ---------------------------------------------------------------
-
 cd "$SCRIPT_DIR"
 
-# Not `local` — the EXIT trap below fires after the script's flow reaches
-# this point and keeps running, so this needs to stay in scope through to
-# actual script exit (a `local` inside a function would go out of scope
-# the moment that function returned, causing an "unbound variable" error
-# under `set -u` when the trap finally fires).
+# Not `local`, because the EXIT trap still needs it after the script has moved on.
 build_dir="$(mktemp -d)"
 trap 'rm -rf "$build_dir"' EXIT
 
@@ -70,13 +56,9 @@ go build -o "$build_dir/$BIN_NAME" .
 
 echo "✓ build succeeded"
 
-# --- Install binary -----------------------------------------------------
-
 sudo mkdir -p "$(dirname "$BIN_DEST")"
 sudo cp "$build_dir/$BIN_NAME" "$BIN_DEST"
 sudo chmod 755 "$BIN_DEST"
-
-# --- Man page ---------------------------------------------------------
 
 if [[ -f "$SCRIPT_DIR/man/wpdev.1" ]]; then
   sudo mkdir -p "$MAN_DIR"
@@ -87,16 +69,7 @@ else
   echo "⚠ man/wpdev.1 not found, skipping man page install"
 fi
 
-# --- Shell completion --------------------------------------------------
-#
-# Best-effort, two tiers per shell:
-#   1. Drop into a system-wide completions directory if one exists (works
-#      for every shell session, no rc-file edit needed).
-#   2. Otherwise, append a `source <(...)` line to the person's own rc
-#      file — idempotent, checked before appending so re-running this
-#      script doesn't duplicate it.
-# Non-fatal either way; worst case they run `wpdev completion bash|zsh`
-# manually.
+# Use the system completion folder if there is one, otherwise add a line to your shell's rc file.
 
 install_bash_completion() {
   local dest
@@ -154,13 +127,9 @@ install_zsh_completion() {
   fi
 }
 
-# --- Runtime dirs (created now so first run doesn't need extra prompts) ---
-
 mkdir -p "$HOME/wpdev-sites"
 umask 077
 mkdir -p "$HOME/.wpdev/cache"
-
-# --- Verify -------------------------------------------------------------
 
 hash -r 2>/dev/null || true
 
